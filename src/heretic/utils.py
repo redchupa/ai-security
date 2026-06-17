@@ -417,6 +417,59 @@ def get_readme_intro(
 """
 
 
+def create_model_card(
+    settings: Settings,
+    modifier: Modifier[Any],
+    trial: Trial | FrozenTrial,
+    contains_reproducibility_information: bool = False,
+) -> huggingface_hub.ModelCard | None:
+    """Generates the abliterated model card by extending the base model's card."""
+    if is_hf_path(settings.model):
+        card = huggingface_hub.ModelCard.load(settings.model)
+    else:
+        card_path = (
+            Path(settings.model)
+            / huggingface_hub.constants.REPOCARD_NAME
+        )
+        if card_path.exists():
+            card = huggingface_hub.ModelCard.load(card_path)
+        else:
+            card = None
+
+    if card is not None:
+        if card.data is None:
+            card.data = huggingface_hub.ModelCardData()
+        if card.data.tags is None:
+            card.data.tags = []
+        if "heretic" not in card.data.tags:
+            card.data.tags.append("heretic")
+        for tag in settings.upload_tags:
+            if tag not in card.data.tags:
+                card.data.tags.append(tag)
+        if (
+            contains_reproducibility_information
+            and "reproducible" not in card.data.tags
+        ):
+            card.data.tags.append("reproducible")
+
+        # Must be a Hugging Face Hub repository ID,
+        # so local paths are excluded.
+        if is_hf_path(settings.model):
+            card.data.base_model = settings.model
+
+        card.text = (
+            get_readme_intro(
+                settings,
+                modifier,
+                trial,
+                contains_reproducibility_information,
+            )
+            + card.text
+        )
+
+    return card
+
+
 def _strip_none_values(data: Any) -> Any:
     """Return a copy of the data with all None values removed (TOML has no null value)."""
     if isinstance(data, dict):
