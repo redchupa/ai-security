@@ -105,6 +105,7 @@ from .reproduce import (
 )
 from .scorer import Score
 from .system import empty_cache, get_accelerator_info
+from .tensor_check import check_tensors
 from .utils import (
     ask_if_unset,
     close_chain_of_thought_block,
@@ -1154,6 +1155,7 @@ def run():
                                 model.tokenizer.save_pretrained(save_directory)
                                 if model.processor is not None:
                                     model.processor.save_pretrained(save_directory)
+                                check_tensors(model.source_shapes, save_directory)
 
                             # The same card that an upload would get, so that a model
                             # uploaded manually later doesn't lack it. For adapters, it
@@ -1237,6 +1239,8 @@ def run():
                             )
                             if not repo_id:
                                 continue
+                            if "/" not in repo_id:
+                                repo_id = f"{user['name']}/{repo_id}"
 
                             visibility = ask_if_unset(
                                 None
@@ -1352,6 +1356,7 @@ def run():
                                         private=private,
                                         token=token,
                                     )
+                                check_tensors(model.source_shapes, repo_id, token=token)
 
                             card = create_model_card(
                                 settings,

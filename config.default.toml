@@ -128,6 +128,9 @@ modified_model_type = "decensored"
 # Maximum size for individual safetensors files generated when exporting a model.
 max_shard_size = "5GB"
 
+# Whether to check that this environment can save the model faithfully (throwaway save).
+preflight_check = true
+
 # Tags to add to the model card when saving or uploading the model.
 upload_tags = [
     "uncensored",
