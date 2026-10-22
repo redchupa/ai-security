@@ -1568,6 +1568,11 @@ def run():
                     if action == "upload":
                         upload_token = None
 
+                    # A predefined action is not retried, so without this, a failed
+                    # headless run would exit as if it had succeeded.
+                    if settings.model_action is not None:
+                        sys.exit(1)
+
 
 def main():
     rich.traceback.install()
