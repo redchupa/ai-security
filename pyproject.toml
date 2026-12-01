@@ -54,11 +54,11 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://heretic-project.org"
-Documentation = "https://heretic-project.org/tutorial"
-Repository = "https://github.com/p-e-w/heretic.git"
-Issues = "https://github.com/p-e-w/heretic/issues"
-Changelog = "https://github.com/p-e-w/heretic/releases"
+Homepage = "https://github.com/redchupa/ai-security"
+Repository = "https://github.com/redchupa/ai-security.git"
+Issues = "https://github.com/redchupa/ai-security/issues"
+Changelog = "https://github.com/redchupa/ai-security/releases"
+Upstream = "https://github.com/p-e-w/heretic"
 
 [project.scripts]
 heretic = "heretic.main:main"

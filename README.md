@@ -1,4 +1,19 @@
-# THIS REPOSITORY HAS BEEN ARCHIVED. See https://github.com/p-e-w/heretic/issues/601 for more information.
+> [!NOTE]
+>
+> **This repository (`ai-security`) is a community continuation of [Heretic](https://github.com/p-e-w/heretic).**
+>
+> The original project was created by Philipp Emanuel Weidmann and its contributors.
+> It was archived on 28 November 2026, with the author
+> [inviting the community to carry it on](https://github.com/p-e-w/heretic/issues/601)
+> without naming a successor. This repository preserves the complete upstream commit
+> history and continues development from the final upstream commit (`cd315cb`).
+>
+> * This continuation is **not affiliated with or endorsed by** the original author.
+> * The license is unchanged: **AGPL-3.0-or-later**. All original copyright notices are retained.
+> * The Python package, the `heretic` command, and the configuration format are unchanged for now.
+> * Development here is AI-assisted. Everything below this notice is the original upstream
+>   README, and statements written in the first person are those of the original author.
+>   It will be revised as the project evolves — see the [roadmap](/docs/ROADMAP.md).
 
 <div align="center">
 
