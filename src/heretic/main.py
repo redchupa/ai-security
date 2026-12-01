@@ -88,7 +88,7 @@ from .config import (
     QuantizationMethod,
 )
 from .evaluator import Evaluator
-from .model import Model, get_model_class
+from .model import Model, get_model_class, is_gguf_model
 from .modifier import load_and_init_modifiers
 from .plugin import Context, is_builtin_plugin
 from .reproduce import (
@@ -414,7 +414,22 @@ def run():
             backend = JournalFileBackend(study_checkpoint_file, lock_obj=lock_obj)
             storage = JournalStorage(backend)
 
-    model = Model(settings)
+    try:
+        model = Model(settings)
+    except Exception:
+        # Given a GGUF model, Transformers fails with misleading errors
+        # (e.g. about tokenizer backends), so check for that case first.
+        if is_gguf_model(settings.model, settings.model_commit):
+            print()
+            print(
+                f"[red][bold]{escape(settings.model)}[/] is a GGUF model, which Heretic cannot process.[/] "
+                "Heretic needs the model in Transformers format (a config.json file and safetensors weights), "
+                "which is usually the original repository the GGUF files were made from. "
+                'To load a large model with less memory, use that repository with [bold]quantization = "bnb_4bit"[/].'
+            )
+            return
+        raise
+
     print()
     print_memory_usage()
 
