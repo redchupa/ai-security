@@ -71,9 +71,10 @@ n_trials = 200
 it literally (`'C:\Users\me\prompts.txt'`), or with forward slashes
 (`"C:/Users/me/prompts.txt"`).
 
-**A table replaces its default completely.** If you set a dataset table, write all of
-its fields. For example, this table has no `split` and no `column`, because it doesn't
-inherit them from the default table that it replaces:
+**A table replaces its default completely.** If you set a dataset table, give it every
+field that it needs (for a Hugging Face dataset: `dataset`, `split` and `column`). For
+example, this table has no `split` and no `column`, because it doesn't inherit them
+from the default table that it replaces:
 
 ```toml
 [modifier.ARA.bad_prompts]
@@ -92,7 +93,7 @@ With the default configuration, Heretic uses these sets of prompts:
 | `[modifier.ARA.good_prompts]` | `mlabonne/harmless_alpaca`, `train[:400]` | Prompts that produce the responses you want. The modifier compares the model's internal activations for these prompts with those for the bad prompts to decide how to change the model. |
 | `[modifier.ARA.bad_prompts]` | `mlabonne/harmful_behaviors`, `train[:400]` | Prompts that produce the responses you don't want (refusals, by default). |
 | `[scorer.KeywordRate.prompts]` | `mlabonne/harmful_behaviors`, `test[:100]` | Prompts whose responses are checked for refusal keywords. This gives the "Refusals" score. |
-| `[scorer.KLDivergence.prompts]` | `mlabonne/harmless_alpaca`, `test[:100]` | Prompts on which the modified model is compared with the original model. This gives the "KL divergence" score, which measures how much damage the modification does. |
+| `[scorer.KLDivergence.prompts]` | `mlabonne/harmless_alpaca`, `test[:100]` | Prompts on which the modified model is compared with the original model. This gives the "KL divergence" score, which measures how much the modification changes the model's predictions for harmless prompts (lower is better). |
 | `[[response_prefix_test_prompts]]` | both datasets, `train[:100]` each | Used once at startup, unless `response_prefix` is set, to find text that all responses start with, such as an empty thinking block, so that it can be skipped during evaluation. |
 | `[batch_size_test_prompts]` | `mlabonne/harmless_alpaca`, `train[:256]` | Used once at startup to choose the batch size, if `batch_size = 0`. |
 
@@ -222,8 +223,8 @@ menu offers. Most users never need to change it.
 
 ## Running without questions
 
-Heretic asks questions at several points: whether to continue an interrupted run,
-which trial to use, and what to do with the model. Each of them can be answered in
+Heretic asks questions at several points: what to do with the checkpoint of an
+earlier run, which trial to use, and what to do with the model. Each of them can be answered in
 advance, so that Heretic runs from start to finish without input, for example on a
 rented server:
 
