@@ -4,8 +4,10 @@
 from collections.abc import Callable
 from contextlib import suppress
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, TypeAlias, cast
 
+import huggingface_hub
 import torch
 from peft import LoraConfig, PeftModel, get_peft_model
 from torch import FloatTensor, LongTensor, Tensor
@@ -42,6 +44,29 @@ def get_model_class(
         return AutoModelForImageTextToText
     else:
         return AutoModelForCausalLM
+
+
+def is_gguf_model(model: str, revision: str | None = None) -> bool:
+    """
+    Whether the model is a GGUF file, or a local directory or Hugging Face
+    repository that contains GGUF files but no Transformers configuration.
+    """
+    if model.lower().endswith(".gguf"):
+        return True
+
+    if Path(model).is_dir():
+        files = [file.name for file in Path(model).iterdir()]
+    else:
+        try:
+            files = huggingface_hub.list_repo_files(model, revision=revision)
+        except Exception:
+            # Problems such as a missing repository or no network connection
+            # are reported by the regular loading code.
+            return False
+
+    return "config.json" not in files and any(
+        file.lower().endswith(".gguf") for file in files
+    )
 
 
 def check_model_resident(model: PreTrainedModel | PeftModel) -> None:
