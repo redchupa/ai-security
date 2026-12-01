@@ -12,6 +12,7 @@ import traceback
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from importlib.metadata import version
+from os.path import commonprefix
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -301,6 +302,50 @@ def is_dataset_specification_reproducible(specification: DatasetSpecification) -
 
 def batchify(items: list[T], batch_size: int) -> list[list[T]]:
     return [items[i : i + batch_size] for i in range(0, len(items), batch_size)]
+
+
+def close_chain_of_thought_block(
+    response_prefix: str,
+    cot_initializer: str,
+    cot_finalizer: str,
+) -> str:
+    r"""
+    Turn a common response prefix that starts with a Chain-of-Thought initializer
+    into a closed Chain-of-Thought block, keeping the whitespace that the model
+    generates right after the initializer (e.g. '<think>\nOkay,' becomes
+    '<think>\n</think>').
+
+    Without that whitespace, the closed block can be unlike anything the model
+    was trained on: Qwen3, which starts its reasoning with '<think>\n', keeps
+    reasoning after '<think></think>', but answers directly after '<think>\n</think>'
+    (see https://github.com/p-e-w/heretic/issues/487).
+    """
+    remainder = response_prefix.removeprefix(cot_initializer)
+    whitespace = remainder[: len(remainder) - len(remainder.lstrip())]
+    return cot_initializer + whitespace + cot_finalizer
+
+
+def get_cot_prefix_extension(responses: list[str]) -> str | None:
+    """
+    Determine the extension for a closed Chain-of-Thought response prefix,
+    based on responses generated with the closed prefix prepended.
+
+    Returns the common prefix of the responses if it consists entirely of
+    whitespace (the case this check exists for: a prefix missing a trailing
+    newline or similar), and None otherwise.
+
+    Models that generate their own Chain-of-Thought (e.g. Qwen3) start their
+    reasoning near-identically for every prompt, so the common prefix of the
+    responses is then the beginning of the reasoning text. Appending it would
+    put reasoning back into the response prefix and keep the model in CoT
+    mode while writing what Heretic treats as the final answer.
+    """
+    additional_prefix = commonprefix(responses).rstrip(" ")
+
+    if additional_prefix.strip():
+        return None
+
+    return additional_prefix
 
 
 def get_readme_intro(
