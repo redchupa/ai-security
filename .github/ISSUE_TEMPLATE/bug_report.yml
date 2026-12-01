@@ -1,0 +1,81 @@
+name: Bug report
+description: Heretic crashes, produces a broken model, or behaves differently from what the documentation says.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. Please search the
+        [existing issues](https://github.com/redchupa/ai-security/issues?q=is%3Aissue) first.
+        Issues from the original project are at [p-e-w/heretic](https://github.com/p-e-w/heretic/issues?q=is%3Aissue)
+        (archived, read-only).
+
+        **Security vulnerabilities must not be reported here.** See the [security policy](https://github.com/redchupa/ai-security/security/policy).
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+
+  - type: input
+    id: model
+    attributes:
+      label: Model
+      description: The Hugging Face model ID (with revision, if not the latest) or a description of the local model.
+      placeholder: Qwen/Qwen3-4B-Instruct-2507
+    validations:
+      required: true
+
+  - type: textarea
+    id: config
+    attributes:
+      label: Configuration
+      description: |
+        The full contents of the configuration file you used (`config.toml`, a shipped `config.*.toml`,
+        or the file in `HERETIC_CONFIG_FILE`), plus the exact command line and any `HERETIC_*`
+        environment variables. Write "default" only if you used no configuration file, options or
+        environment variables at all.
+      render: toml
+    validations:
+      required: true
+
+  - type: textarea
+    id: traceback
+    attributes:
+      label: Full output and traceback
+      description: |
+        The complete console output, from the Heretic banner (which shows the version) to the end of
+        the traceback. Do not shorten it.
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: hardware
+    attributes:
+      label: Hardware
+      description: GPU/accelerator model(s) and VRAM, number of GPUs, CPU, system RAM, and operating system.
+      placeholder: |
+        GPU: 1x NVIDIA RTX 3090 (24 GB), driver 580.xx, CUDA 13.0
+        CPU: AMD Ryzen 9 5950X, RAM: 64 GB
+        OS: Ubuntu 24.04
+    validations:
+      required: true
+
+  - type: textarea
+    id: versions
+    attributes:
+      label: Software versions
+      description: |
+        Heretic version (shown in the banner) or git commit, and the versions of Python, PyTorch and
+        Transformers. `pip list` or `uv pip list` output is welcome.
+      render: text
+
+  - type: textarea
+    id: additional
+    attributes:
+      label: Anything else?
+      description: Does it happen with other models or configurations? Did it work in an earlier version?
