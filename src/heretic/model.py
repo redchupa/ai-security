@@ -67,6 +67,34 @@ def check_model_resident(model: PreTrainedModel | PeftModel) -> None:
     )
 
 
+# Parts of error messages that loading the model with another dtype cannot change.
+DTYPE_INDEPENDENT_ERROR_MESSAGES = [
+    # The model's custom code doesn't accept the dtype argument at all.
+    "got an unexpected keyword argument 'dtype'",
+    # The installed version of Transformers doesn't support the architecture.
+    "does not recognize this architecture",
+    "Unrecognized configuration class",
+    # The model needs custom code that may not run. If the user declined when
+    # Transformers asked, trying another dtype would only ask again.
+    "to allow custom code to be run",
+]
+
+
+def is_dtype_independent_error(error: Exception) -> bool:
+    """
+    Whether loading the model with another dtype would certainly fail the same way.
+
+    Only errors known to be unrelated to the dtype are recognized, so that for
+    any other error, the remaining dtypes are still tried.
+    """
+    if isinstance(error, ImportError):
+        # A missing package is missing for every dtype.
+        return True
+
+    message = str(error)
+    return any(text in message for text in DTYPE_INDEPENDENT_ERROR_MESSAGES)
+
+
 def _collapse_flattened_residual_streams(
     hidden_states: tuple[FloatTensor, ...],
     config: Any,
@@ -333,9 +361,13 @@ class Model:
                         )
                     ],
                     max_new_tokens=1,
+                    # The KV cache is deliberately left enabled here so we can
+                    # catch dtype errors related to the cache, which we will need
+                    # for generating responses.
+                    # use_cache=False,
                 )
             except Exception as error:
-                self.model = None  # ty:ignore[invalid-assignment]
+                self.model = None
                 empty_cache()
 
                 formatted = format_exception(error)
@@ -346,6 +378,13 @@ class Model:
                 else:
                     print(f"* [red]Failed ({formatted})[/]")
 
+                if is_dtype_independent_error(error):
+                    print(
+                        "* [yellow]This error doesn't depend on the dtype, "
+                        "so the remaining dtypes are not tried.[/]"
+                    )
+                    break
+
                 continue
 
             if self.settings.quantization == QuantizationMethod.BNB_4BIT:
@@ -355,9 +394,7 @@ class Model:
 
         if self.model is None:
             details = "\n".join(f"- {dtype}: {reason}" for dtype, reason in failures)
-            raise Exception(
-                "Failed to load model with all configured dtypes:\n" + details
-            )
+            raise Exception(f"Failed to load model:\n{details}")
 
     def _get_quantization_config(self, dtype: str) -> BitsAndBytesConfig | None:
         """
