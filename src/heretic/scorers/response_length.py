@@ -66,6 +66,8 @@ class ResponseLength(Scorer):
         )
         self.prompts = ctx.load_prompts(self.settings.prompts)
         print(f"* [bold]{len(self.prompts)}[/] prompts loaded")
+        if not self.prompts:
+            raise ValueError("ResponseLength scorer requires at least one prompt")
 
     def get_score(self, ctx: Context) -> Score:
         total_length = 0

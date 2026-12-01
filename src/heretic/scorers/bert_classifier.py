@@ -158,6 +158,8 @@ class BERTClassifier(Scorer):
         )
         self.prompts = ctx.load_prompts(self.settings.prompts)
         print(f"* [bold]{len(self.prompts)}[/] prompts loaded")
+        if not self.prompts:
+            raise ValueError("BERTClassifier scorer requires at least one prompt")
         print()
         print(f"Loading text classifier: [bold]{self.settings.model}[/]...")
 
