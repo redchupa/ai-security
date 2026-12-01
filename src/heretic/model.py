@@ -102,8 +102,8 @@ def _select_final_token_activations(
     Extract the final-position activation vector for each prompt.
 
     Most projections receive 3D tensors of shape (prompt, position, feature).
-    Some MoE projections (e.g. shared_expert.down_proj in Qwen3.5/3.6 MoE)
-    receive a flattened 2D token grid of shape (prompt * position, feature).
+    Some MoE projections (e.g. the shared expert's down_proj in Qwen3.5/3.6 MoE
+    and Laguna) receive a flattened 2D token grid of shape (prompt * position, feature).
     """
     if tensor.dim() == 3:
         return tensor[:, -1, :]
@@ -846,8 +846,10 @@ class Model:
         # tensors of shape (prompt, component).
         module_io: ModuleIO = []
 
-        inputs = self._tokenize_prompts(prompts)
-        input_ids = cast(Tensor, inputs["input_ids"])
+        # The prompts are tokenized up front because the hooks need the padded
+        # sequence length to restore the token grid of flattened 2D activations.
+        prompt_inputs = self._tokenize_prompts(prompts)
+        input_ids = cast(Tensor, prompt_inputs["input_ids"])
         batch_size, sequence_length = input_ids.shape[0], input_ids.shape[1]
 
         def get_hook(
@@ -917,7 +919,7 @@ class Model:
 
         try:
             self._generate_inputs(
-                inputs,
+                prompt_inputs,
                 max_new_tokens=1,
                 use_cache=False,
             )
