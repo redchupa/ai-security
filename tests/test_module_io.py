@@ -10,8 +10,9 @@ from tokenizers import Tokenizer
 from tokenizers.models import WordLevel
 from tokenizers.pre_tokenizers import Whitespace
 from torch import Tensor, nn
-from transformers import PreTrainedTokenizerFast
+from transformers import PretrainedConfig, PreTrainedTokenizerFast
 
+from heretic.config import default_layer_module_targets
 from heretic.model import Model
 from heretic.utils import Prompt
 
@@ -59,6 +60,12 @@ class _SharedExpertMLP(nn.Module):
         return down_proj(hidden_states)
 
 
+class _TinyConfig(PretrainedConfig):
+    # The projection writes to the residual stream,
+    # so the hidden size is its output size.
+    hidden_size = 3
+
+
 class _TinyModel(nn.Module):
     def __init__(
         self,
@@ -69,6 +76,8 @@ class _TinyModel(nn.Module):
     ) -> None:
         super().__init__()
         self.device = torch.device("cpu")
+        self.config = _TinyConfig()
+        assert self.config.hidden_size == weight.shape[0]
         self.embeddings = embeddings
         projection = nn.Linear(weight.shape[1], weight.shape[0], bias=False)
         with torch.no_grad():
@@ -110,7 +119,14 @@ class ModuleIOTests(unittest.TestCase):
         )
         model.tokenizer = _make_tokenizer()
         model.supports_system_role = True
-        model.settings = cast(Any, SimpleNamespace(response_prefix="", batch_size=2))
+        model.settings = cast(
+            Any,
+            SimpleNamespace(
+                response_prefix="",
+                batch_size=2,
+                layer_module_targets=default_layer_module_targets(),
+            ),
+        )
         return model, embeddings, weight
 
     def _prompts(self) -> list[Prompt]:
