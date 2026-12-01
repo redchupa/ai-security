@@ -4,12 +4,15 @@
 
 **Please do not report security vulnerabilities in public issues, pull requests or discussions.**
 
-Report them privately through GitHub instead:
+Report them privately in one of these ways:
 
-1. Go to the [Security tab](https://github.com/redchupa/ai-security/security) of this repository.
-2. Click **Report a vulnerability**.
-3. Describe the problem, the affected version or commit, and the steps to reproduce it.
-   A proof of concept is very helpful.
+* **GitHub (preferred):** go to the [Security tab](https://github.com/redchupa/ai-security/security)
+  of this repository and click **Report a vulnerability**.
+* **Email:** send the report to [ng410808@gmail.com](mailto:ng410808@gmail.com) if you
+  cannot or do not want to use GitHub.
+
+Describe the problem, the affected version or commit, and the steps to reproduce it.
+A proof of concept is very helpful.
 
 The report is visible only to you and the maintainers. We will acknowledge it, keep you
 informed while we work on a fix, and publish a GitHub security advisory once a fix is
