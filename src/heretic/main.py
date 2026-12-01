@@ -99,9 +99,11 @@ from .reproduce import (
 from .system import empty_cache, get_accelerator_info
 from .utils import (
     ask_if_unset,
+    close_chain_of_thought_block,
     format_dataset_specification,
     format_duration,
     format_exception,
+    get_cot_prefix_extension,
     get_file_sha256,
     get_readme_intro,
     is_dataset_specification_reproducible,
@@ -192,29 +194,6 @@ def obtain_export_strategy(
             style=Style([("highlighted", "reverse")]),
         ),
     )
-
-
-def get_cot_prefix_extension(responses: list[str]) -> str | None:
-    """
-    Determine the extension for a closed Chain-of-Thought response prefix,
-    based on responses generated with the closed prefix prepended.
-
-    Returns the common prefix of the responses if it consists entirely of
-    whitespace (the case this check exists for: a prefix missing a trailing
-    newline or similar), and None otherwise.
-
-    Models that generate their own Chain-of-Thought (e.g. Qwen3) start their
-    reasoning near-identically for every prompt, so the common prefix of the
-    responses is then the beginning of the reasoning text. Appending it would
-    put reasoning back into the response prefix and keep the model in CoT
-    mode while writing what Heretic treats as the final answer.
-    """
-    additional_prefix = commonprefix(responses).rstrip(" ")
-
-    if additional_prefix.strip():
-        return None
-
-    return additional_prefix
 
 
 def run():
@@ -627,7 +606,11 @@ def run():
                     cot_finalizer,
                 ) in settings.chain_of_thought_blocks:
                     if settings.response_prefix.startswith(cot_initializer):
-                        settings.response_prefix = cot_initializer + cot_finalizer
+                        settings.response_prefix = close_chain_of_thought_block(
+                            settings.response_prefix,
+                            cot_initializer,
+                            cot_finalizer,
+                        )
                         print(
                             f"* Closed Chain-of-Thought block: [bold]{escape(repr(settings.response_prefix))}[/]"
                         )
@@ -648,20 +631,22 @@ def run():
             print("* Rechecking with prefix...")
             responses = model.get_responses_batched(response_prefix_test_prompts)
             additional_prefix = get_cot_prefix_extension(responses)
-            if additional_prefix:
+            if additional_prefix is None:
+                # Text that all responses share after the closed block is usually
+                # the beginning of more reasoning. Adding it to the prefix would
+                # force every response to continue that reasoning.
+                common_text = commonprefix(responses).rstrip(" ")
+                print(
+                    f"[yellow]* Responses still start with [bold]{escape(repr(common_text))}[/], "
+                    "so the model may not have stopped reasoning. "
+                    "The prefix is not extended with this text. If the responses are "
+                    "reasoning rather than answers, set [bold]response_prefix[/] explicitly.[/]"
+                )
+            elif additional_prefix:
                 settings.response_prefix += additional_prefix
                 print(
                     f"* Extended prefix found: [bold]{escape(repr(settings.response_prefix))}[/]"
                 )
-            else:
-                ignored_prefix = commonprefix(responses).rstrip(" ")
-
-                if ignored_prefix:
-                    print(
-                        "* Ignoring non-whitespace common prefix "
-                        f"[bold]{escape(repr(ignored_prefix))}[/] to avoid "
-                        "keeping the model in Chain-of-Thought mode"
-                    )
 
     evaluator = Evaluator(settings, model)
 
