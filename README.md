@@ -11,9 +11,8 @@
 > * This continuation is **not affiliated with or endorsed by** the original author.
 > * The license is unchanged: **AGPL-3.0-or-later**. All original copyright notices are retained.
 > * The Python package, the `heretic` command, and the configuration format are unchanged for now.
-> * Development here is AI-assisted. Everything below this notice is the original upstream
->   README, and statements written in the first person are those of the original author.
->   It will be revised as the project evolves — see the [roadmap](/docs/ROADMAP.md).
+> * Development here is AI-assisted. The text below is based on the original upstream README
+>   and will be revised as the project evolves — see the [roadmap](/docs/ROADMAP.md).
 
 <div align="center">
 
@@ -241,37 +240,32 @@ append-only backup, never deleting files even if the corresponding model no long
 exists on Hugging Face.
 
 
-## Heretic is made by humans!
+## History of the original project
 
-Unlike lots of AI-related software today (and indeed lots of software in general),
-Heretic is **not** "vibe-coded".
+Heretic was created by [Philipp Emanuel Weidmann](https://github.com/p-e-w), first released
+in November 2025, and developed together with many community contributors until the original
+repository was archived on 28 November 2026
+([announcement](https://github.com/p-e-w/heretic/issues/601)).
 
-All of [my](https://github.com/p-e-w) commits to this project until November 2026
-were written 100% by hand, the way I have been doing programming for decades.
-I have been using LLM assistance *very* sparingly since. While many Heretic contributors
-use coding agents, I carefully review every single line of code that I merge.
-There's no "LGTM" here!
+The original author took pride in Heretic being written by humans rather than "vibe-coded".
+By the author's account, all of their own commits up to November 2026 were written entirely
+by hand, LLM assistance was used only very sparingly after that, and every line of code
+from other contributors, many of whom used coding agents, was carefully reviewed before it
+was merged. Design discussions could be long: [one pull request](https://github.com/p-e-w/heretic/pull/53)
+accumulated almost 350 human-written comments over more than seven months, and
+[another](https://github.com/p-e-w/heretic/pull/191) more than 200. The author credited this
+approach with giving Heretic a lean, relatively simple codebase that is a pleasure to work on.
+The original statement, in the author's own words, is in the
+[upstream README](https://github.com/p-e-w/heretic/blob/cd315cb/README.md#heretic-is-made-by-humans).
 
-Don't believe me? Check out [this pull request](https://github.com/p-e-w/heretic/pull/53),
-which accumulated **almost 350 human-written comments** over more than 7 months
-as we discussed the implementation.
-And [here is another PR](https://github.com/p-e-w/heretic/pull/191) with
-**more than 200 comments.**
-
-I am the opposite of a luddite and I have used agents liberally for other projects,
-but I am proud of the code I write and so far can't quite bring myself to let a machine
-write it for me in a project I care so much about. As a result, Heretic has a lean,
-relatively simple codebase that in my opinion, and in that of some others,
-is a pleasure to work on.
-
-If you like that, join us! Hop on the Discord and tell us about your ideas for
-improvements, or directly file an issue or open a PR.
+That statement describes the original project. This continuation is developed with AI
+assistance, as noted at the top of this file.
 
 
 ## Prior art
 
-I'm aware of the following implementations of abliteration techniques
-that were publicly available when Heretic was first released (November 2025):
+The following implementations of abliteration techniques were publicly
+available when Heretic was first released (November 2025):
 
 * [AutoAbliteration](https://huggingface.co/posts/mlabonne/714992455492422)
 * [abliterator.py](https://github.com/FailSpy/abliterator)
