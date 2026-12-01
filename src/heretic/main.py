@@ -1125,19 +1125,21 @@ def run():
                                 if model.processor is not None:
                                     model.processor.save_pretrained(save_directory)
 
-                            print(f"Model saved to [bold]{save_directory}[/].")
-
+                            # The same card that an upload would get, so that a model
+                            # uploaded manually later doesn't lack it. For adapters, it
+                            # replaces the generic card written by PEFT, as on upload.
                             card = create_model_card(
                                 settings,
                                 modifier,
                                 trial,
                                 contains_reproducibility_information=False,
                             )
-                            if card is not None:
-                                card.save(
-                                    Path(save_directory)
-                                    / huggingface_hub.constants.REPOCARD_NAME
-                                )
+                            card.save(
+                                Path(save_directory)
+                                / huggingface_hub.constants.REPOCARD_NAME
+                            )
+
+                            print(f"Model saved to [bold]{save_directory}[/].")
 
                             if reproduction_mode:
                                 print("Verifying hashes of weight files...")
@@ -1328,8 +1330,7 @@ def run():
                                 contains_reproducibility_information=reproducibility_information
                                 != "none",
                             )
-                            if card is not None:
-                                card.push_to_hub(repo_id, token=token)
+                            card.push_to_hub(repo_id, token=token)
 
                             if reproducibility_information != "none":
                                 # Record the final effective plugin settings so that the
