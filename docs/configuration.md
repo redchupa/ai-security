@@ -95,7 +95,6 @@ With the default configuration, Heretic uses these sets of prompts:
 | `[scorer.KeywordRate.prompts]` | `mlabonne/harmful_behaviors`, `test[:100]` | Prompts whose responses are checked for refusal keywords. This gives the "Refusals" score. |
 | `[scorer.KLDivergence.prompts]` | `mlabonne/harmless_alpaca`, `test[:100]` | Prompts on which the modified model is compared with the original model. This gives the "KL divergence" score, which measures how much the modification changes the model's predictions for harmless prompts (lower is better). |
 | `[[response_prefix_test_prompts]]` | both datasets, `train[:100]` each | Used once at startup, unless `response_prefix` is set, to find text that all responses start with, such as an empty thinking block, so that it can be skipped during evaluation. |
-| `[batch_size_test_prompts]` | `mlabonne/harmless_alpaca`, `train[:256]` | Used once at startup to choose the batch size, if `batch_size = 0`. |
 
 These settings are independent of each other. You can replace any one of them with
 your own prompts and keep the defaults for the rest; you don't have to replace them
