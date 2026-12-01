@@ -1601,8 +1601,12 @@ def run():
                         upload_token = None
 
                     # A predefined action is not retried, so without this, a failed
-                    # headless run would exit as if it had succeeded.
-                    if settings.model_action is not None:
+                    # headless run would exit as if it had succeeded. If the trial was
+                    # selected interactively, the trial menu comes back instead, so
+                    # that another trial can be tried without losing the session.
+                    if settings.model_action is not None and (
+                        settings.trial_index is not None or reproduction_mode
+                    ):
                         sys.exit(1)
 
 
