@@ -1,0 +1,26 @@
+version: 2
+
+updates:
+  # Python dependencies (pyproject.toml and uv.lock).
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      # Bundle minor and patch updates into a single weekly PR.
+      # Major updates still get a PR of their own.
+      python-minor-and-patch:
+        update-types: ["minor", "patch"]
+
+  # Actions used by .github/workflows/.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(ci)"
+    groups:
+      github-actions:
+        patterns: ["*"]

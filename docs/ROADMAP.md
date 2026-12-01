@@ -18,13 +18,13 @@
 
 코드 동작은 건드리지 않는다. 이 단계가 끝나면 이후 PR이 전부 CI로 검증된다.
 
-- [ ] CI가 `master`에서 통과하는지 확인하고, 실패하면 원인(코드가 아닌 환경 문제일 가능성이
+- [x] CI가 `master`에서 통과하는지 확인하고, 실패하면 원인(코드가 아닌 환경 문제일 가능성이
       높다: 러너 이미지, 모델 다운로드, 의존성 새 버전)을 고친다
-- [ ] `.github/dependabot.yml` 추가 (`uv`, `github-actions`, 주 1회)
+- [x] `.github/dependabot.yml` 추가 (`uv`, `github-actions`, 주 1회)
 - [ ] 이슈 템플릿 추가: 버그(모델 이름, 설정 파일, 전체 트레이스백, 하드웨어 필수), 기능 제안
-- [ ] `SECURITY.md` 추가 (취약점 제보 경로)
+- [x] `SECURITY.md` 추가 (취약점 제보 경로)
 - [x] PR 템플릿을 결정 2에 맞게 수정
-- [ ] README의 계승 안내 아래 본문 정리: 원작자 1인칭 서술("Heretic is made by humans!")을
+- [x] README의 계승 안내 아래 본문 정리: 원작자 1인칭 서술("Heretic is made by humans!")을
       "원본 프로젝트의 역사"로 옮기고, 인용(BibTeX)과 감사의 글은 그대로 둔다
 
 ## 2단계 — 안정화 → v2.2.0
