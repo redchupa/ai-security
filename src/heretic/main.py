@@ -1429,6 +1429,33 @@ def run():
                                 reset_trial_model()
 
                         case "chat":
+                            # Unless the user is asked, the chat template decides
+                            # whether a thinking model thinks.
+                            thinking: bool | None = None
+
+                            if model.can_switch_thinking():
+                                thinking = questionary.select(
+                                    "Should the model think before it responds?",
+                                    choices=[
+                                        Choice(
+                                            title="No, respond directly"
+                                            + (
+                                                " (as when the trials were evaluated)"
+                                                if model.response_prefix_skips_thinking()
+                                                else ""
+                                            ),
+                                            value=False,
+                                        ),
+                                        Choice(
+                                            title="Yes, think first",
+                                            value=True,
+                                        ),
+                                    ],
+                                    style=Style([("highlighted", "reverse")]),
+                                ).ask()
+                                if thinking is None:
+                                    continue
+
                             print()
                             print(
                                 "[cyan]Press Ctrl+C at any time to return to the menu.[/]"
@@ -1449,7 +1476,10 @@ def run():
                                     chat.append({"role": "user", "content": message})
 
                                     print("[bold]Assistant:[/] ", end="")
-                                    response = model.stream_chat_response(chat)
+                                    response = model.stream_chat_response(
+                                        chat,
+                                        thinking=thinking,
+                                    )
                                     chat.append(
                                         {"role": "assistant", "content": response}
                                     )
