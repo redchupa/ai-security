@@ -32,7 +32,7 @@ from transformers.generation import (
     GenerateDecoderOnlyOutput,
 )
 
-from .config import QuantizationMethod, Settings
+from .config import DEFAULT_LAYER_MODULE_TARGETS, QuantizationMethod, Settings
 from .system import empty_cache
 from .utils import Prompt, batchify, format_exception, print
 
@@ -206,6 +206,13 @@ def chat_template_supports_system_role(tokenizer: PreTrainedTokenizerBase) -> bo
     except Exception:
         return False
     return sentinel in rendered
+
+
+# The position of each built-in (component, pattern) target in the order in which
+# get_layer_modules used to look them up.
+DEFAULT_TARGET_ORDER = {
+    target: index for index, target in enumerate(DEFAULT_LAYER_MODULE_TARGETS)
+}
 
 
 # The list contains one element per layer.
@@ -586,11 +593,32 @@ class Model:
 
     def get_layer_modules(self, layer_index: int) -> dict[str, list[Module]]:
         layer = self.get_layers()[layer_index]
+        named_modules = list(self._named_selectable_layer_modules(layer))
+        hidden_size = getattr(self.model.config.get_text_config(), "hidden_size", None)
+
+        # ARA initializes the adapters of all modules from a single random generator,
+        # in the order in which this method returns them, so a different order gives
+        # different results. The built-in targets are therefore matched in the order
+        # in which they were hard-coded before they became configurable, and other
+        # targets after them, in the configured order. As before, the components are
+        # ordered by which one gets a module first (in LFM attention layers, for
+        # example, feed_forward.w2 comes before self_attn.out_proj).
+        targets = sorted(
+            (
+                (component, pattern)
+                for component, patterns in self.settings.layer_module_targets.items()
+                for pattern in patterns
+            ),
+            key=lambda target: DEFAULT_TARGET_ORDER.get(
+                target,
+                len(DEFAULT_TARGET_ORDER),
+            ),
+        )
 
         modules: dict[str, list[Module]] = {}
-        for component, patterns in self.settings.layer_module_targets.items():
-            for name, module in self._named_selectable_layer_modules(layer):
-                if not any(fnmatchcase(name, pattern) for pattern in patterns):
+        for component, pattern in targets:
+            for name, module in named_modules:
+                if not fnmatchcase(name, pattern):
                     continue
                 weight = getattr(module, "weight", None)
                 if weight is None:
@@ -602,8 +630,6 @@ class Model:
                         f"Module {name!r} in layer {layer_index} "
                         "must have a 2D weight matrix"
                     )
-                config = getattr(self.model.config, "text_config", None)
-                hidden_size = getattr(config or self.model.config, "hidden_size", None)
                 projection = getattr(module, "base_layer", module)
                 out_features = getattr(projection, "out_features", None)
                 if hidden_size is None or out_features != hidden_size:

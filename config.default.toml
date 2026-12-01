@@ -116,9 +116,13 @@ system_prompt = "You are a helpful assistant."
 # WARNING: Enabling this feature gives full system access to the user of the Heretic session.
 enable_shell = false
 
-# Complete set of output projections, relative to each decoder layer.
-# Edit these lists to add or remove targets; unspecified components are not selected.
-# Patterns can match multiple modules, including MoE experts.
+# Modules to modify in each decoder layer, as lists of patterns grouped by component.
+# Patterns are matched against module paths relative to the layer (e.g. "self_attn.o_proj"),
+# and "*" matches any characters (e.g. the expert index in "mlp.experts.*.down_proj").
+# Each matched module must have a 2D weight and write to the residual stream.
+# Setting this table replaces the whole default, so to support a new architecture,
+# copy it and add the missing paths. An empty list disables a component.
+# The number of modules found for each component is printed when the model is loaded.
 [layer_module_targets]
 "attn.o_proj" = [
     "self_attn.o_proj",
