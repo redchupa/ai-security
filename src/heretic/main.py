@@ -69,7 +69,6 @@ import rich.traceback
 import torch
 import transformers
 from huggingface_hub import HfApi, ModelCard, ModelCardData
-from huggingface_hub.errors import HfHubHTTPError
 from lm_eval.models.huggingface import HFLM
 from optuna import Trial, TrialPruned
 from optuna.exceptions import ExperimentalWarning
@@ -776,6 +775,11 @@ def run():
         if len(study.trials) == settings.n_trials:
             study.set_user_attr("finished", True)
 
+    # A Hugging Face token entered at the prompt is remembered in memory (never on
+    # disk) after an upload with it succeeds, so that uploading another trial, or
+    # the same one again, doesn't ask for it again during this session.
+    upload_token: str | None = None
+
     trial_loop_active = True
 
     while trial_loop_active:
@@ -1002,11 +1006,6 @@ def run():
 
             reset_trial_model()
 
-            # The access token is deliberately never written to disk, so a token that
-            # was entered at the prompt is only remembered in memory, for the duration
-            # of the action loop.
-            upload_token: str | None = None
-
             action_loop_active = True
 
             while action_loop_active:
@@ -1145,30 +1144,7 @@ def run():
                             if not token:
                                 continue
 
-                            # Validate the token before remembering it, so that a mistyped
-                            # token does not stay cached for the rest of the session.
-                            try:
-                                user = huggingface_hub.whoami(token)
-                            except HfHubHTTPError as error:
-                                # Forget a cached token only when the Hub rejects it (401), so the
-                                # next upload attempt prompts for a replacement. Transient failures
-                                # (network errors, rate limits, server errors) keep it, so a retry
-                                # does not require re-entering a token that may still be valid.
-                                # A configured token that fails here is used again on the next
-                                # attempt, as before this change; fix HF_TOKEN or the token file
-                                # to recover from that.
-                                if (
-                                    error.response is not None
-                                    and error.response.status_code == 401
-                                ):
-                                    upload_token = None
-                                raise
-
-                            # Remember a prompted token only after a successful whoami. It is
-                            # kept out of `settings`, and never persisted to disk.
-                            if prompted:
-                                upload_token = token
-
+                            user = huggingface_hub.whoami(token)
                             fullname = user.get(
                                 "fullname",
                                 user.get("name", "unknown user"),
@@ -1383,6 +1359,10 @@ def run():
 
                             print(f"Model uploaded to [bold]{repo_id}[/].")
 
+                            # Only now is the token known to work, including write access.
+                            if prompted:
+                                upload_token = token
+
                             if reproduction_mode:
                                 print("Verifying hashes of weight files...")
 
@@ -1581,6 +1561,12 @@ def run():
                         print(f"[red]Error:\n{formatted}[/]")
                     else:
                         print(f"[red]Error: {formatted}[/]")
+
+                    # The remembered token may be why the upload failed (e.g. it was
+                    # revoked, or lacks access to the repository), so ask for a token
+                    # again next time.
+                    if action == "upload":
+                        upload_token = None
 
 
 def main():
