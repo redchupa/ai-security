@@ -1093,18 +1093,87 @@ class Model:
 
         return torch.cat(logits, dim=0)
 
-    def stream_chat_response(self, chat: list[dict[str, str]]) -> str:
-        chat = self._apply_system_role(chat)
+    def _render_chat(
+        self,
+        chat: list[dict[str, str]],
+        **template_kwargs: Any,
+    ) -> str:
         # This cast is valid because str is the return type
         # for single-chat operation with tokenize=False.
-        chat_prompt = cast(
+        return cast(
             str,
             self.tokenizer.apply_chat_template(
-                chat,
+                self._apply_system_role(chat),
                 add_generation_prompt=True,
                 tokenize=False,
+                **template_kwargs,
             ),
         )
+
+    def response_prefix_skips_thinking(self) -> bool:
+        """
+        Whether the response prefix closes a Chain-of-Thought block, which means
+        that the trials were evaluated with the model's thinking skipped.
+        """
+        response_prefix = self.settings.response_prefix or ""
+        return any(
+            cot_finalizer in response_prefix
+            for _, cot_finalizer in self.settings.chain_of_thought_blocks
+        )
+
+    def chat_template_switches_thinking(self) -> bool:
+        """
+        Whether the chat template supports the enable_thinking variable
+        that many thinking models (e.g. Qwen3) use to turn thinking on and off.
+        """
+        chat = [{"role": "user", "content": "Hi"}]
+        try:
+            return self._render_chat(chat, enable_thinking=True) != self._render_chat(
+                chat, enable_thinking=False
+            )
+        except Exception:
+            return False
+
+    def can_switch_thinking(self) -> bool:
+        return (
+            self.response_prefix_skips_thinking()
+            or self.chat_template_switches_thinking()
+        )
+
+    def get_chat_prompt(
+        self,
+        chat: list[dict[str, str]],
+        thinking: bool | None = None,
+    ) -> str:
+        """
+        Renders the chat for generating the next assistant message.
+
+        If thinking is None, the chat template decides whether the model thinks.
+        If thinking is True, the template's enable_thinking variable is set to True
+        (templates that don't use it ignore it), and the response prefix is not
+        used. If thinking is False and the response prefix skips thinking, the prompt
+        ends like the prompts that the trials were evaluated with, and otherwise the
+        template's enable_thinking variable is set to False.
+        """
+        if thinking is None:
+            return self._render_chat(chat)
+
+        if thinking:
+            return self._render_chat(chat, enable_thinking=True)
+
+        if self.response_prefix_skips_thinking():
+            # Setting enable_thinking=False as well would make templates that
+            # support it (e.g. Qwen3) insert a second closed block before the prefix.
+            return self._render_chat(chat) + cast(str, self.settings.response_prefix)
+
+        return self._render_chat(chat, enable_thinking=False)
+
+    def stream_chat_response(
+        self,
+        chat: list[dict[str, str]],
+        thinking: bool | None = None,
+    ) -> str:
+        chat_prompt = self.get_chat_prompt(chat, thinking)
 
         inputs = self.tokenizer(
             chat_prompt,
