@@ -68,7 +68,7 @@ import questionary
 import rich.traceback
 import torch
 import transformers
-from huggingface_hub import HfApi, ModelCard, ModelCardData
+from huggingface_hub import HfApi
 from lm_eval.models.huggingface import HFLM
 from optuna import Trial, TrialPruned
 from optuna.exceptions import ExperimentalWarning
@@ -112,12 +112,12 @@ from .system import empty_cache, get_accelerator_info
 from .utils import (
     ask_if_unset,
     close_chain_of_thought_block,
+    create_model_card,
     format_dataset_specification,
     format_duration,
     format_exception,
     get_cot_prefix_extension,
     get_file_sha256,
-    get_readme_intro,
     is_dataset_specification_reproducible,
     is_hf_path,
     load_prompts,
@@ -1177,6 +1177,20 @@ def run():
                                 if model.processor is not None:
                                     model.processor.save_pretrained(save_directory)
 
+                            # The same card that an upload would get, so that a model
+                            # uploaded manually later doesn't lack it. For adapters, it
+                            # replaces the generic card written by PEFT, as on upload.
+                            card = create_model_card(
+                                settings,
+                                modifier,
+                                trial,
+                                contains_reproducibility_information=False,
+                            )
+                            card.save(
+                                Path(save_directory)
+                                / huggingface_hub.constants.REPOCARD_NAME
+                            )
+
                             print(f"Model saved to [bold]{save_directory}[/].")
 
                             if reproduction_mode:
@@ -1361,49 +1375,14 @@ def run():
                                         token=token,
                                     )
 
-                            if is_hf_path(settings.model):
-                                card = ModelCard.load(settings.model)
-                            else:
-                                card_path = (
-                                    Path(settings.model)
-                                    / huggingface_hub.constants.REPOCARD_NAME
-                                )
-                                if card_path.exists():
-                                    card = ModelCard.load(card_path)
-                                else:
-                                    card = None
-
-                            if card is not None:
-                                if card.data is None:
-                                    card.data = ModelCardData()
-                                if card.data.tags is None:
-                                    card.data.tags = []
-                                if "heretic" not in card.data.tags:
-                                    card.data.tags.append("heretic")
-                                for tag in settings.upload_tags:
-                                    if tag not in card.data.tags:
-                                        card.data.tags.append(tag)
-                                if (
-                                    reproducibility_information != "none"
-                                    and "reproducible" not in card.data.tags
-                                ):
-                                    card.data.tags.append("reproducible")
-
-                                # Must be a Hugging Face Hub repository ID,
-                                # so local paths are excluded.
-                                if is_hf_path(settings.model):
-                                    card.data.base_model = settings.model
-
-                                card.text = (
-                                    get_readme_intro(
-                                        settings,
-                                        modifier,
-                                        trial,
-                                        reproducibility_information != "none",
-                                    )
-                                    + card.text
-                                )
-                                card.push_to_hub(repo_id, token=token)
+                            card = create_model_card(
+                                settings,
+                                modifier,
+                                trial,
+                                contains_reproducibility_information=reproducibility_information
+                                != "none",
+                            )
+                            card.push_to_hub(repo_id, token=token)
 
                             if reproducibility_information != "none":
                                 # Record the final effective plugin settings so that the
