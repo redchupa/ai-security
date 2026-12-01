@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from importlib.metadata import version
 from os.path import commonprefix
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 import huggingface_hub
 import tomli_w
@@ -30,6 +30,7 @@ from optuna.trial import FrozenTrial
 from psutil import Process
 from questionary import Question
 from rich.console import Console
+from rich.markup import escape
 
 from .config import DatasetSpecification, Settings, SingleDatasetSpecification
 from .system import (
@@ -423,44 +424,57 @@ def create_model_card(
     trial: Trial | FrozenTrial,
     contains_reproducibility_information: bool = False,
 ) -> huggingface_hub.ModelCard:
-    """Generates the abliterated model card by extending the base model's card."""
+    """
+    Generates the card of the modified model by extending the base model's card,
+    or a new card if the base model has no card or it cannot be loaded.
+    """
+
+    def load_card(
+        repo_id_or_path: str | Path,
+    ) -> huggingface_hub.ModelCard | None:
+        try:
+            return huggingface_hub.ModelCard.load(repo_id_or_path)
+        except Exception as error:
+            # The card is created after the weights have been written, and losing
+            # the base model's card is better than failing the whole export.
+            print(
+                "[yellow]Warning: Could not load the model card of the base model "
+                f"({escape(format_exception(error))}). "
+                "The new model card will not include it.[/]"
+            )
+            return None
+
     card: huggingface_hub.ModelCard | None = None
     if is_hf_path(settings.model):
-        try:
-            card = huggingface_hub.ModelCard.load(settings.model)
-        except Exception:
-            # Fall back to an empty card if the base card cannot be loaded.
-            pass
+        card = load_card(settings.model)
     else:
         card_path = Path(settings.model) / huggingface_hub.constants.REPOCARD_NAME
         if card_path.exists():
-            try:
-                card = huggingface_hub.ModelCard.load(card_path)
-            except Exception:
-                # Fall back to an empty card if the base card cannot be loaded.
-                pass
+            card = load_card(card_path)
 
     if card is None:
         card = huggingface_hub.ModelCard("")
 
     if card.data is None:
         card.data = huggingface_hub.ModelCardData()
-    if getattr(card.data, "tags", None) is None:
-        card.data.tags = []  # type: ignore
 
-    tags: list[str] = card.data.tags  # type: ignore
-    if "heretic" not in tags:
-        tags.append("heretic")
+    # This cast is valid because ModelCard parses its metadata into ModelCardData.
+    data = cast(huggingface_hub.ModelCardData, card.data)
+
+    if data.tags is None:
+        data.tags = []
+    if "heretic" not in data.tags:
+        data.tags.append("heretic")
     for tag in settings.upload_tags:
-        if tag not in tags:
-            tags.append(tag)
-    if contains_reproducibility_information and "reproducible" not in tags:
-        tags.append("reproducible")
+        if tag not in data.tags:
+            data.tags.append(tag)
+    if contains_reproducibility_information and "reproducible" not in data.tags:
+        data.tags.append("reproducible")
 
     # Must be a Hugging Face Hub repository ID,
     # so local paths are excluded.
     if is_hf_path(settings.model):
-        card.data.base_model = settings.model
+        data.base_model = settings.model
 
     card.text = get_readme_intro(
         settings,
@@ -468,6 +482,7 @@ def create_model_card(
         trial,
         contains_reproducibility_information,
     ) + (card.text or "")
+
     return card
 
 

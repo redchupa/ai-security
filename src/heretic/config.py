@@ -562,7 +562,7 @@ class Settings(BaseSettings):
             "decensored",
             "abliterated",
         ],
-        description="Tags to add to the Hugging Face repository when uploading the model.",
+        description="Tags to add to the model card when saving or uploading the model.",
     )
 
     ignore_mismatches: bool | None = Field(

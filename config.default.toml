@@ -102,7 +102,7 @@ modified_model_type = "decensored"
 # Maximum size for individual safetensors files generated when exporting a model.
 max_shard_size = "5GB"
 
-# Tags to add to the Hugging Face repository when uploading the model.
+# Tags to add to the model card when saving or uploading the model.
 upload_tags = [
     "uncensored",
     "decensored",
