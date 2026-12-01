@@ -21,29 +21,45 @@ from pydantic_settings import (
     TomlConfigSettingsSource,
 )
 
+# The modules that are modified by default, as (component, pattern) pairs
+# relative to each decoder layer. They are listed in the order in which they
+# were looked up before they became configurable, which Model.get_layer_modules
+# keeps (see there for why the order matters).
+DEFAULT_LAYER_MODULE_TARGETS: list[tuple[str, str]] = [
+    # Standard self-attention out-projection (most models).
+    ("attn.o_proj", "self_attn.o_proj"),
+    # Qwen3.5 MoE hybrid layers use GatedDeltaNet (linear attention) instead of
+    # standard self-attention, so self_attn.o_proj doesn't exist on those layers.
+    ("attn.o_proj", "linear_attn.out_proj"),
+    # DeepSeek V4.
+    ("attn.o_proj", "self_attn.o_b_proj"),
+    # Most dense models.
+    ("mlp.down_proj", "mlp.down_proj"),
+    # Some MoE models (e.g. Qwen3).
+    ("mlp.down_proj", "mlp.experts.*.down_proj"),
+    # Shared experts of MoE models (e.g. DeepSeek V4 and GLM 5.3).
+    ("mlp.down_proj", "mlp.shared_experts.down_proj"),
+    # Shared expert of MoE models (e.g. Qwen4-Exp).
+    ("mlp.down_proj", "mlp.shared_expert.down_proj"),
+    # Phi-3.5-MoE (and possibly others).
+    ("mlp.down_proj", "block_sparse_moe.experts.*.w2"),
+    # LFM dense operator blocks.
+    ("attn.o_proj", "conv.out_proj"),
+    ("mlp.down_proj", "feed_forward.w2"),
+    # LFM transformer blocks.
+    ("attn.o_proj", "self_attn.out_proj"),
+    ("mlp.down_proj", "feed_forward.experts.*.w2"),
+    # Granite MoE Hybrid: attention layers with shared_mlp, and MoE layers.
+    ("mlp.down_proj", "shared_mlp.output_linear"),
+    ("mlp.down_proj", "moe.experts.*.output_linear"),
+]
+
 
 def default_layer_module_targets() -> dict[str, list[str]]:
-    # Existing output projections, relative to each decoder layer.
-    return {
-        "attn.o_proj": [
-            "self_attn.o_proj",
-            "linear_attn.out_proj",
-            "self_attn.o_b_proj",
-            "conv.out_proj",
-            "self_attn.out_proj",
-        ],
-        "mlp.down_proj": [
-            "mlp.down_proj",
-            "mlp.experts.*.down_proj",
-            "mlp.shared_experts.down_proj",
-            "mlp.shared_expert.down_proj",
-            "block_sparse_moe.experts.*.w2",
-            "feed_forward.w2",
-            "feed_forward.experts.*.w2",
-            "shared_mlp.output_linear",
-            "moe.experts.*.output_linear",
-        ],
-    }
+    targets: dict[str, list[str]] = {}
+    for component, pattern in DEFAULT_LAYER_MODULE_TARGETS:
+        targets.setdefault(component, []).append(pattern)
+    return targets
 
 
 # !!!IMPORTANT!!!
