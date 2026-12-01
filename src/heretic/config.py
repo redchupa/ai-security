@@ -10,7 +10,9 @@ from pydantic import (
     Field,
     NonNegativeInt,
     PositiveInt,
+    SerializerFunctionWrapHandler,
     field_validator,
+    model_serializer,
 )
 from pydantic_settings import (
     BaseSettings,
@@ -20,6 +22,9 @@ from pydantic_settings import (
     SettingsConfigDict,
     TomlConfigSettingsSource,
 )
+
+# The top-level table that holds the settings of logger plugins (`[logger.<ClassName>]`).
+LOGGER_NAMESPACE = "logger"
 
 # !!!IMPORTANT!!!
 #
@@ -158,6 +163,48 @@ class ModifierConfig(BaseModel):
         description=(
             "Optional name to distinguish multiple instances of the same plugin class. "
             "Instance-specific settings live under `[modifier.<ClassName>_<instance_name>]`."
+        ),
+    )
+
+    @field_validator("instance_name")
+    @classmethod
+    def validate_instance_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+
+        if not value.strip():
+            raise ValueError("cannot be empty or whitespace")
+
+        if "." in value:
+            raise ValueError("'.' is not allowed")
+
+        if any(char.isspace() for char in value):
+            raise ValueError("whitespace is not allowed")
+
+        return value
+
+
+class LoggerConfig(BaseModel):
+    """
+    Configuration for a logger plugin.
+
+    TOML format:
+    - { plugin = "<plugin>", instance_name = "<optional>" }
+    """
+
+    plugin: str = Field(
+        description=(
+            "Plugin to load. Either a file path with class name "
+            "(`path/to/plugin.py:ClassName`) or a fully-qualified import path "
+            "(`module.submodule.ClassName`)."
+        ),
+    )
+
+    instance_name: str | None = Field(
+        default=None,
+        description=(
+            "Optional name to distinguish multiple instances of the same plugin class. "
+            "Instance-specific settings live under `[logger.<ClassName>_<instance_name>]`."
         ),
     )
 
@@ -413,6 +460,19 @@ class Settings(BaseSettings):
         ),
     )
 
+    loggers: list[LoggerConfig] = Field(
+        default=[],
+        description=(
+            "List of logger plugin configs. Each entry is an object "
+            "{ plugin = <plugin>, instance_name = <optional> }. "
+            "Loggers record events of the run, such as the scores of each trial "
+            "and the generated responses, without affecting it."
+        ),
+        # Logging is a property of an invocation, not of the study or the model:
+        # logger settings (e.g. local file paths) are never serialized.
+        exclude=True,
+    )
+
     n_trials: PositiveInt = Field(
         default=100,
         description="Number of trials to run during optimization.",
@@ -589,6 +649,16 @@ class Settings(BaseSettings):
     # consumed via `settings.model_extra` (see `plugin.get_plugin_namespace`).
     model_config = SettingsConfigDict(extra="allow")
 
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data = handler(self)
+        # Like the `loggers` setting, the settings of logger plugins (`[logger.*]`
+        # tables) belong to the invocation, and can contain local file paths,
+        # so they are left out of the settings stored in checkpoints and
+        # reproducibility information.
+        data.pop(LOGGER_NAMESPACE, None)
+        return data
+
     @classmethod
     def settings_customise_sources(
         cls,
@@ -621,13 +691,16 @@ class Settings(BaseSettings):
         comes from config.toml, environment variables or the command line, and
         settings missing from `values` get their defaults. Settings with
         `exclude=True` (such as `save_directory`) are left out of serialized
-        settings, so they are taken from `current`.
+        settings, so they are taken from `current`, and so are the settings
+        of logger plugins.
         """
         excluded = {
             name: getattr(current, name)
             for name, field in cls.model_fields.items()
             if field.exclude
         }
+        if current.model_extra and LOGGER_NAMESPACE in current.model_extra:
+            excluded[LOGGER_NAMESPACE] = current.model_extra[LOGGER_NAMESPACE]
         return InitOnlySettings.model_validate(values | excluded)
 
 
