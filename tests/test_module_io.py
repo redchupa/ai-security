@@ -33,14 +33,25 @@ def _make_tokenizer() -> PreTrainedTokenizerFast:
 
 
 class _SharedExpertMLP(nn.Module):
-    def __init__(self, projection: nn.Linear, flatten: bool) -> None:
+    def __init__(
+        self,
+        projection: nn.Linear,
+        flatten: bool,
+        routed: bool = False,
+    ) -> None:
         super().__init__()
         self.shared_expert = nn.Module()
         self.shared_expert.down_proj = projection
         self.flatten = flatten
+        self.routed = routed
 
     def forward(self, hidden_states: Tensor) -> Tensor:
         down_proj = cast(nn.Linear, self.shared_expert.down_proj)
+        if self.routed:
+            # Like a routed expert, the projection only sees the tokens assigned
+            # to it, so its row count doesn't match the flattened token grid.
+            down_proj(hidden_states.view(-1, hidden_states.shape[-1])[:1])
+            return hidden_states
         if self.flatten:
             batch_size, sequence_length, hidden_dim = hidden_states.shape
             out = down_proj(hidden_states.view(-1, hidden_dim))
@@ -54,6 +65,7 @@ class _TinyModel(nn.Module):
         embeddings: Tensor,
         weight: Tensor,
         flatten: bool,
+        routed: bool = False,
     ) -> None:
         super().__init__()
         self.device = torch.device("cpu")
@@ -62,7 +74,7 @@ class _TinyModel(nn.Module):
         with torch.no_grad():
             projection.weight.copy_(weight)
         layer = nn.Module()
-        layer.mlp = _SharedExpertMLP(projection, flatten=flatten)
+        layer.mlp = _SharedExpertMLP(projection, flatten=flatten, routed=routed)
         inner = nn.Module()
         inner.layers = nn.ModuleList([layer])
         self.model = inner
@@ -75,7 +87,11 @@ class _TinyModel(nn.Module):
 
 
 class ModuleIOTests(unittest.TestCase):
-    def _build_model(self, flatten: bool) -> tuple[Model, Tensor, Tensor]:
+    def _build_model(
+        self,
+        flatten: bool,
+        routed: bool = False,
+    ) -> tuple[Model, Tensor, Tensor]:
         embeddings = torch.arange(len(VOCAB) * 4, dtype=torch.float32).reshape(
             len(VOCAB), 4
         )
@@ -88,7 +104,10 @@ class ModuleIOTests(unittest.TestCase):
             dtype=torch.float32,
         )
         model = Model.__new__(Model)
-        model.model = cast(Any, _TinyModel(embeddings, weight, flatten=flatten))
+        model.model = cast(
+            Any,
+            _TinyModel(embeddings, weight, flatten=flatten, routed=routed),
+        )
         model.tokenizer = _make_tokenizer()
         model.supports_system_role = True
         model.settings = cast(Any, SimpleNamespace(response_prefix="", batch_size=2))
@@ -129,6 +148,21 @@ class ModuleIOTests(unittest.TestCase):
         self.assertEqual(captured_output.device.type, "cpu")
         self.assertTrue(torch.equal(captured_input, expected_input))
         self.assertTrue(torch.allclose(captured_output, expected_output))
+
+    def test_rejects_two_dimensional_projection_with_unexpected_row_count(
+        self,
+    ) -> None:
+        model, _, _ = self._build_model(flatten=True, routed=True)
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Unexpected 2D module activation shape",
+        ):
+            model.get_module_io(self._prompts())
+
+        # The capture hooks must be removed even though generation failed.
+        projection = model.get_layer_modules(0)["mlp.down_proj"][0]
+        self.assertEqual(len(projection._forward_hooks), 0)
 
 
 if __name__ == "__main__":
