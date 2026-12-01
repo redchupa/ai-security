@@ -102,7 +102,7 @@ modified_model_type = "decensored"
 # Maximum size for individual safetensors files generated when exporting a model.
 max_shard_size = "5GB"
 
-# Tags to add to the Hugging Face repository when uploading the model.
+# Tags to add to the model card when saving or uploading the model.
 upload_tags = [
     "uncensored",
     "decensored",
@@ -115,6 +115,33 @@ system_prompt = "You are a helpful assistant."
 # Whether to offer the option to open an in-context Python shell in the trial selection menu.
 # WARNING: Enabling this feature gives full system access to the user of the Heretic session.
 enable_shell = false
+
+# Modules to modify in each decoder layer, as lists of patterns grouped by component.
+# Patterns are matched against module paths relative to the layer (e.g. "self_attn.o_proj"),
+# and "*" matches any characters (e.g. the expert index in "mlp.experts.*.down_proj").
+# Each matched module must have a 2D weight and write to the residual stream.
+# Setting this table replaces the whole default, so to support a new architecture,
+# copy it and add the missing paths. An empty list disables a component.
+# The number of modules found for each component is printed when the model is loaded.
+[layer_module_targets]
+"attn.o_proj" = [
+    "self_attn.o_proj",
+    "linear_attn.out_proj",
+    "self_attn.o_b_proj",
+    "conv.out_proj",
+    "self_attn.out_proj",
+]
+"mlp.down_proj" = [
+    "mlp.down_proj",
+    "mlp.experts.*.down_proj",
+    "mlp.shared_experts.down_proj",
+    "mlp.shared_expert.down_proj",
+    "block_sparse_moe.experts.*.w2",
+    "feed_forward.w2",
+    "feed_forward.experts.*.w2",
+    "shared_mlp.output_linear",
+    "moe.experts.*.output_linear",
+]
 
 # Dataset of prompts to use for automatically determining the optimal batch size.
 [batch_size_test_prompts]
