@@ -68,13 +68,18 @@
 아키텍처 지원 요청 — 16GB GPU(RTX 5070 Ti)와 작은 변형 모델(`tiny-random/*`)로 검증할 수 있는 것만
 처리하고, 나머지는 이유를 적어 둔다.
 
-- [ ] Qwen3-Next (#181)
+- [x] Qwen3-Next (#181) — PEFT가 Transformers 5에서 전문가가 합쳐진 MoE 모델 25종의 밀집·공유 전문가
+      `down_proj`를 LoRA 대상에서 빼던 문제. `tiny-random/qwen3-next-moe`로 검증(80B 실물은 16GB 초과)
 - [x] NemotronH (#147, #166) — 기본 대상에 `mixer.o_proj`·`mixer.down_proj`·`mixer.shared_experts.down_proj`를
       추가하고, PEFT가 어댑터를 거부하는 Mamba-2 층은 건너뛴다. `nvidia/Nemotron-H-4B-Instruct-128K`로 검증
       (20시행에서 거부 100/100 → 11/100, KLD 1.05)
-- [ ] Hy3 (#436)
-- [ ] Llama-3.3-Nemotron-Super (#529)
-- [ ] 루프 모델 Dory (#589)
+- [ ] Hy3 (#436) — 보류: 구조는 지원된다(Transformers 5.18에 내장 구현이 있고, `tiny-random/hy3`가 master에서
+      코드 변경 없이 끝까지 동작). 보고된 오류는 Heretic 1.4와 예전 Transformers에서 FP8 체크포인트
+      (`tencent/Hy3-FP8`)로 났는데, FP8 작은 변형이 없고 실물은 16GB로 검증할 수 없어 FP8 경로는 확인하지 못했다
+- [ ] Llama-3.3-Nemotron-Super (#529) — 보류: 모델 저장소의 사용자 정의 코드(DeciLM)가 Transformers 5에서
+      없어진 API를 써서 불러오지 못한다. 고칠 곳이 Heretic이 아니라 모델 코드이고, 49B라 16GB로 검증할 수 없다
+- [ ] 루프 모델 Dory (#589) — 보류: Transformers에 내장 구현이 없어 모델 저장소의 사용자 정의 코드를
+      실행해야 하고, 한 순전파에서 같은 층을 여러 번 쓰는 구조라 모듈 입출력 수집과 수정 방식부터 정해야 한다
 
 ## 4단계 — `ai-security` 방향 (결정 3 이후)
 
