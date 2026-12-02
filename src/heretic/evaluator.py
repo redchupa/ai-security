@@ -8,6 +8,7 @@ from optuna.study import StudyDirection
 from pydantic import BaseModel
 
 from .config import DatasetSpecification, ScorerConfig, Settings
+from .logger import ResponseRecord
 from .model import Model
 from .plugin import Context, is_builtin_plugin, load_plugin
 from .scorer import Score, Scorer
@@ -31,10 +32,20 @@ class Evaluator:
     settings: Settings
     model: Model
 
-    def __init__(self, settings: Settings, model: Model):
+    def __init__(
+        self,
+        settings: Settings,
+        model: Model,
+        collect_responses: bool = False,
+    ):
         self.settings = settings
         self.model = model
         self._scorer_entries: list[ScorerEntry] = []
+
+        # Whether to keep the responses that the scorers obtain, for loggers.
+        self.collect_responses = collect_responses
+        # The responses obtained during the last scoring, if they are collected.
+        self.last_responses: tuple[ResponseRecord, ...] = ()
 
         print()
         print("Loading and initializing scorers...")
@@ -43,6 +54,7 @@ class Evaluator:
         print()
         print("Getting baseline scores...")
         self.baseline_scores = self.get_baseline_scores()
+        self.baseline_responses = self.last_responses
         for name, score in self.baseline_scores:
             print(f"* Baseline [bold]{name}:[/] [green]{score.rich_display}[/]")
 
@@ -138,6 +150,33 @@ class Evaluator:
             is_builtin_plugin(entry.config.plugin) for entry in self._scorer_entries
         )
 
+    def _run_scorers(self, baseline: bool) -> list[tuple[str, Score]]:
+        # The scorers share one context, so that responses to the same prompts
+        # are only generated once.
+        ctx = Context(settings=self.settings, model=self.model)
+
+        scores = []
+        for entry in self._scorer_entries:
+            scorer_ctx = ctx.for_scorer(entry.name)
+            if baseline:
+                score = entry.scorer.get_baseline_score(scorer_ctx)
+            else:
+                score = entry.scorer.get_score(scorer_ctx)
+            scores.append((entry.name, score))
+
+        if self.collect_responses:
+            self.last_responses = tuple(
+                ResponseRecord(
+                    scorers=scorers,
+                    system=prompt.system,
+                    prompt=prompt.user,
+                    response=response,
+                )
+                for scorers, prompt, response in ctx.get_requested_responses()
+            )
+
+        return scores
+
     def get_scores(self) -> list[tuple[str, Score]]:
         """
         Run all scorers and return their scores and names
@@ -145,10 +184,7 @@ class Evaluator:
         Returns:
             List of `Score` from each scorer and its name.
         """
-        ctx = Context(settings=self.settings, model=self.model)
-        return [
-            (entry.name, entry.scorer.get_score(ctx)) for entry in self._scorer_entries
-        ]
+        return self._run_scorers(baseline=False)
 
     def get_baseline_scores(self) -> list[tuple[str, Score]]:
         """
@@ -157,11 +193,7 @@ class Evaluator:
         Returns:
             List of `Score` from each scorer and its name.
         """
-        ctx = Context(settings=self.settings, model=self.model)
-        return [
-            (entry.name, entry.scorer.get_baseline_score(ctx))
-            for entry in self._scorer_entries
-        ]
+        return self._run_scorers(baseline=True)
 
     def get_paired_score_records(
         self, scores: list[tuple[str, Score]]

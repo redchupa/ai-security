@@ -87,6 +87,17 @@ from .config import (
     QuantizationMethod,
 )
 from .evaluator import Evaluator
+from .logger import (
+    Loggers,
+    OptimizationFinished,
+    ResponseRecord,
+    ResponsesGenerated,
+    RunStarted,
+    ScoreRecord,
+    ScoresComputed,
+    TrialStarted,
+    load_and_init_loggers,
+)
 from .model import Model, get_model_class, is_gguf_model
 from .modifier import load_and_init_modifiers
 from .plugin import Context, is_builtin_plugin
@@ -95,6 +106,7 @@ from .reproduce import (
     collect_reproducibles,
     load_reproduction_information,
 )
+from .scorer import Score
 from .system import empty_cache, get_accelerator_info
 from .utils import (
     ask_if_unset,
@@ -616,7 +628,41 @@ def run():
                     f"* Extended prefix found: [bold]{escape(repr(settings.response_prefix))}[/]"
                 )
 
-    evaluator = Evaluator(settings, model)
+    loggers = Loggers([])
+    if settings.loggers:
+        print()
+        print("Loading and initializing loggers...")
+        loggers = load_and_init_loggers(settings, model)
+
+    loggers.log(
+        RunStarted(
+            model=settings.model,
+            settings=settings.model_dump(mode="json"),
+        )
+    )
+
+    def log_scores(
+        trial: int | None,
+        scores: list[tuple[str, Score]],
+        responses: tuple[ResponseRecord, ...],
+    ) -> None:
+        loggers.log(
+            ScoresComputed(
+                trial=trial,
+                scores=tuple(
+                    ScoreRecord(name=name, value=score.value, display=score.md_display)
+                    for name, score in scores
+                ),
+            )
+        )
+        loggers.log(ResponsesGenerated(trial=trial, responses=responses))
+
+    evaluator = Evaluator(
+        settings,
+        model,
+        collect_responses=loggers.want_responses,
+    )
+    log_scores(None, evaluator.baseline_scores, evaluator.baseline_responses)
 
     if settings.evaluate_model is not None:
         print()
@@ -675,6 +721,7 @@ def run():
         ctx = Context(settings=settings, model=model)
         parameters = modifier.suggest_parameters(ctx, trial)
         trial.set_user_attr("parameters", parameters.to_dict())
+        loggers.log(TrialStarted(trial=trial_index, parameters=parameters.to_dict()))
 
         print()
         print(
@@ -692,6 +739,7 @@ def run():
         objective_values = evaluator.get_objective_values(scores)
         for name, score in scores:
             print(f"  * [bold]{name}:[/] [green]{score.rich_display}[/]")
+        log_scores(trial_index, scores, evaluator.last_responses)
 
         elapsed_time = time.perf_counter() - start_time
         remaining_time = (elapsed_time / (trial_index - start_index)) * (
@@ -759,6 +807,8 @@ def run():
 
         if len(study.trials) == settings.n_trials:
             study.set_user_attr("finished", True)
+
+        loggers.log(OptimizationFinished(trials=len(study.trials)))
 
     # A Hugging Face token entered at the prompt is remembered in memory (never on
     # disk) after an upload with it succeeds, so that uploading another trial, or
@@ -917,6 +967,8 @@ def run():
 
                     if len(study.trials) == settings.n_trials:
                         study.set_user_attr("finished", True)
+
+                    loggers.log(OptimizationFinished(trials=len(study.trials)))
 
                     break
 
