@@ -29,8 +29,8 @@ Each setting is taken from the first of these sources that sets it:
    error, while a missing `config.toml` is simply not used.
 4. **The defaults**, as documented in `config.default.toml`.
 
-Settings of plugins (the tables starting with `[scorer.` and `[modifier.`) can only
-be set in the configuration file.
+Settings of plugins (the tables starting with `[scorer.`, `[modifier.` and `[logger.`)
+can only be set in the configuration file.
 
 
 ## A minimal configuration file
@@ -219,6 +219,28 @@ The `BERTClassifier` scorer then takes its settings and prompts from
 
 The `benchmarks` setting only determines which benchmarks the "Benchmark the model"
 menu offers. Most users never need to change it.
+
+
+## Keeping a log of scores and responses
+
+To keep the scores of every trial, and every response that the scorers used, in a
+file, enable the JSON Lines logger:
+
+```toml
+loggers = [
+    { plugin = "heretic.loggers.jsonl.JSONL" },
+]
+
+[logger.JSONL]
+path = "logs/heretic.jsonl"
+```
+
+Each line of the file is a JSON object with an `event` field, such as
+`trial_started`, `scores_computed` or `response`. Scores and responses also have a
+`trial` field (`null` for the original model), and responses list the scorers that
+used them. Set `responses = false` in `[logger.JSONL]` to log only the scores.
+Logging doesn't change the run, and logger settings are not stored in checkpoints or
+in the reproducibility information that can be uploaded with a model.
 
 
 ## Running without questions

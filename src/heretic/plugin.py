@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2025-2026  Philipp Emanuel Weidmann <pew@worldwidemann.com> + contributors
 
+import copy
 import importlib
 import importlib.util
 import inspect
@@ -166,9 +167,22 @@ class Context:
         self._model = model
         self._settings = settings
         self._responses_cache: dict[tuple[tuple[str, str], ...], list[str]] = {}
+        # The names of the scorers that requested each set of cached responses
+        # (see `for_scorer`), so that the responses can be passed on to loggers.
+        self._response_requesters: dict[tuple[tuple[str, str], ...], list[str]] = {}
+        self._requester: str | None = None
 
     def _cache_key(self, prompts: list[Prompt]) -> tuple[tuple[str, str], ...]:
         return tuple((p.system, p.user) for p in prompts)
+
+    def for_scorer(self, name: str) -> "Context":
+        """
+        Returns a view of this context that shares its caches, and records
+        the responses requested through it as requested by the named scorer.
+        """
+        view = copy.copy(self)
+        view._requester = name
+        return view
 
     def get_responses(self, prompts: list[Prompt]) -> list[str]:
         """Get model responses (cached within this context)."""
@@ -177,7 +191,22 @@ class Context:
             self._responses_cache[key] = self._model.get_responses_batched(
                 prompts, skip_special_tokens=True
             )
+        requesters = self._response_requesters.setdefault(key, [])
+        if self._requester is not None and self._requester not in requesters:
+            requesters.append(self._requester)
         return self._responses_cache[key]
+
+    def get_requested_responses(self) -> list[tuple[tuple[str, ...], Prompt, str]]:
+        """
+        Returns every response obtained through this context or its scorer views,
+        in the order in which they were first requested, as tuples of the names of
+        the scorers that requested it, the prompt, and the response.
+        """
+        return [
+            (tuple(self._response_requesters[key]), Prompt(system, user), response)
+            for key, responses in self._responses_cache.items()
+            for (system, user), response in zip(key, responses, strict=True)
+        ]
 
     def get_logits(self, prompts: list[Prompt]) -> Tensor:
         return self._model.get_logits_batched(prompts)

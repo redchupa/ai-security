@@ -87,6 +87,17 @@ modifiers = [
     { plugin = "heretic.modifiers.ara.ARA" },
 ]
 
+# List of logger plugin configs. Each entry is an object
+# { plugin = <plugin>, instance_name = <optional> }.
+# Loggers record events of the run, such as the scores of each trial and the
+# generated responses, without affecting it. No loggers are active by default.
+# Logger settings are not stored in checkpoints or reproducibility information.
+# Example:
+# loggers = [
+#     { plugin = "heretic.loggers.jsonl.JSONL" },
+# ]
+loggers = []
+
 # Number of trials to run during optimization.
 n_trials = 100
 
@@ -346,6 +357,21 @@ print_responses = false
 dataset = "mlabonne/harmless_alpaca"
 split = "test[:100]"
 column = "text"
+
+
+[logger.JSONL]
+# File to append the log to, one JSON object per line. Relative paths are resolved
+# from the working directory. Each line has the fields "time", "run" (the same for
+# all lines of one Heretic process) and "event" ("run_started", "trial_started",
+# "scores_computed", "response" or "optimization_finished"), followed by the
+# fields of the event. Scores and responses have a "trial" field, which is null
+# for the original model. Use a separate file for each Heretic process that runs
+# at the same time.
+path = "heretic-log.jsonl"
+
+# Whether to also log every generated response, together with its prompt
+# and the scorers that used it.
+responses = true
 
 
 [modifier.ARA]
