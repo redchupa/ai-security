@@ -31,6 +31,7 @@ from transformers import (
 from transformers.generation import (
     GenerateDecoderOnlyOutput,
 )
+from transformers.utils import TRANSFORMERS_DYNAMIC_MODULE_NAME
 
 from .config import DEFAULT_LAYER_MODULE_TARGETS, QuantizationMethod, Settings
 from .system import empty_cache
@@ -69,6 +70,14 @@ def is_gguf_model(model: str, revision: str | None = None) -> bool:
     return "config.json" not in files and any(
         file.lower().endswith(".gguf") for file in files
     )
+
+
+def runs_remote_code(model: PreTrainedModel) -> bool:
+    """
+    Whether the model's code comes from its repository (trust_remote_code)
+    rather than from Transformers.
+    """
+    return type(model).__module__.split(".")[0] == TRANSFORMERS_DYNAMIC_MODULE_NAME
 
 
 def check_model_resident(model: PreTrainedModel | PeftModel) -> None:
@@ -425,10 +434,14 @@ class Model:
 
                 self.dtype = self.model.dtype
 
-                # If we reach this point and the model requires trust_remote_code,
-                # the user must have agreed when prompted to execute remote code,
-                # because from_pretrained raises an exception otherwise.
-                self.trusted_models.add(self.settings.model)
+                # If the code from the model's repository was loaded, the user must
+                # have agreed when prompted to execute remote code, because
+                # from_pretrained raises an exception otherwise, so reloading the
+                # model doesn't ask again. Models that Transformers implements itself
+                # are loaded without their repository's code if they have any
+                # (e.g. NemotronH), and must be reloaded the same way.
+                if runs_remote_code(self.model):
+                    self.trusted_models.add(self.settings.model)
 
                 # A test run can reveal dtype-related problems such as the infamous
                 # "RuntimeError: probability tensor contains either `inf`, `nan` or element < 0"
