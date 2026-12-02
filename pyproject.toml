@@ -49,6 +49,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "pyte>=0.8.2",
     "ruff>=0.16.9",
     "ty>=0.0.84",
 ]

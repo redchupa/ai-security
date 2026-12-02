@@ -3,13 +3,19 @@
 
 import sys
 import unittest
-from typing import Any
-from unittest.mock import patch
+from types import SimpleNamespace
+from typing import Any, cast
+from unittest.mock import MagicMock, patch
 
 import torch
 
 from heretic.config import Settings
 from heretic.model import Model, is_out_of_memory_error
+from heretic.system import (
+    CUDA_MEMORY_HEADROOM,
+    cuda_may_use_system_memory,
+    limit_cuda_memory,
+)
 from heretic.utils import Prompt, batchify
 
 PROMPTS = [Prompt("system", f"prompt {index}") for index in range(10)]
@@ -191,6 +197,111 @@ class OutOfMemoryErrorTests(unittest.TestCase):
         ]:
             with self.subTest(error=error):
                 self.assertFalse(is_out_of_memory_error(error))
+
+
+GiB = 1024**3
+CUDA0 = torch.device("cuda:0")
+CUDA1 = torch.device("cuda:1")
+
+
+class CudaMemoryLimitTests(unittest.TestCase):
+    def limit(self, free: int, total: int, held: int) -> tuple[dict, MagicMock]:
+        with (
+            patch("torch.cuda.mem_get_info", return_value=(free, total)),
+            patch("torch.cuda.memory_reserved", return_value=held),
+            patch("torch.cuda.set_per_process_memory_fraction") as set_fraction,
+        ):
+            limits = limit_cuda_memory([CUDA0])
+        return limits, set_fraction
+
+    def test_limit_is_held_and_free_memory_minus_headroom(self) -> None:
+        limits, set_fraction = self.limit(free=10 * GiB, total=16 * GiB, held=2 * GiB)
+
+        limit = 12 * GiB - CUDA_MEMORY_HEADROOM
+        self.assertEqual(limits, {CUDA0: limit})
+        set_fraction.assert_called_once_with(limit / (16 * GiB), CUDA0)
+
+    def test_without_free_memory_the_limit_is_what_is_held(self) -> None:
+        limits, set_fraction = self.limit(
+            free=CUDA_MEMORY_HEADROOM // 2, total=16 * GiB, held=2 * GiB
+        )
+
+        self.assertEqual(limits, {CUDA0: 2 * GiB})
+        set_fraction.assert_called_once_with(2 / 16, CUDA0)
+
+    def test_fraction_is_at_most_one(self) -> None:
+        _, set_fraction = self.limit(free=16 * GiB, total=16 * GiB, held=GiB)
+
+        set_fraction.assert_called_once_with(1.0, CUDA0)
+
+    def test_only_nvidia_cuda_on_windows_may_use_system_memory(self) -> None:
+        for platform, cuda_available, hip, expected in [
+            ("win32", True, None, True),
+            ("linux", True, None, False),
+            ("win32", False, None, False),
+            # ROCm builds of PyTorch use the CUDA API too.
+            ("win32", True, "6.4", False),
+        ]:
+            with (
+                self.subTest(platform=platform, cuda_available=cuda_available, hip=hip),
+                patch.object(sys, "platform", platform),
+                patch("torch.cuda.is_available", return_value=cuda_available),
+                patch.object(torch.version, "hip", hip),
+            ):
+                self.assertEqual(cuda_may_use_system_memory(), expected)
+
+
+class ModelMemoryLimitTests(unittest.TestCase):
+    def setUp(self) -> None:
+        printer = patch("heretic.model.print")
+        self.print = printer.start()
+        self.addCleanup(printer.stop)
+
+    def make_model(self, **settings: Any) -> Model:
+        model = make_model(**settings)
+        parameters = [
+            SimpleNamespace(device=torch.device(device))
+            for device in ["cuda:1", "cpu", "cuda:0", "cuda:0"]
+        ]
+        model.model = cast(Any, SimpleNamespace(parameters=lambda: parameters))
+        return model
+
+    def test_automatic_batch_sizes_limit_the_devices_of_the_model(self) -> None:
+        model = self.make_model(batch_size=0)
+
+        with (
+            patch("heretic.model.cuda_may_use_system_memory", return_value=True),
+            patch(
+                "heretic.model.limit_cuda_memory",
+                return_value={CUDA0: GiB, CUDA1: 2 * GiB},
+            ) as limit,
+        ):
+            model._limit_memory_for_automatic_batch_sizes()
+
+        limit.assert_called_once_with([CUDA0, CUDA1])
+        self.assertEqual(self.print.call_count, 2)
+
+    def test_fixed_batch_size_is_not_limited(self) -> None:
+        model = self.make_model(batch_size=4)
+
+        with (
+            patch("heretic.model.cuda_may_use_system_memory", return_value=True),
+            patch("heretic.model.limit_cuda_memory") as limit,
+        ):
+            model._limit_memory_for_automatic_batch_sizes()
+
+        limit.assert_not_called()
+
+    def test_nothing_is_limited_where_running_out_of_memory_fails(self) -> None:
+        model = self.make_model(batch_size=0)
+
+        with (
+            patch("heretic.model.cuda_may_use_system_memory", return_value=False),
+            patch("heretic.model.limit_cuda_memory") as limit,
+        ):
+            model._limit_memory_for_automatic_batch_sizes()
+
+        limit.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -54,6 +54,13 @@ DEFAULT_LAYER_MODULE_TARGETS: list[tuple[str, str]] = [
     # Granite MoE Hybrid: attention layers with shared_mlp, and MoE layers.
     ("mlp.down_proj", "shared_mlp.output_linear"),
     ("mlp.down_proj", "moe.experts.*.output_linear"),
+    # NemotronH: each layer has a single mixer, which is Mamba-2, attention,
+    # an MLP or MoE (with the routed experts fused into a parameter). PEFT doesn't
+    # add adapters to the output projection of Mamba-2 (mixer.out_proj), because
+    # Mamba's CUDA kernels use its weight directly, so Mamba-2 layers aren't modified.
+    ("attn.o_proj", "mixer.o_proj"),
+    ("mlp.down_proj", "mixer.down_proj"),
+    ("mlp.down_proj", "mixer.shared_experts.down_proj"),
 ]
 
 

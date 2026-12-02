@@ -141,6 +141,8 @@ enable_shell = false
 # Setting this table replaces the whole default, so to support a new architecture,
 # copy it and add the missing paths. An empty list disables a component.
 # The number of modules found for each component is printed when the model is loaded.
+# Layers without any matched module (e.g. the Mamba-2 layers of NemotronH) are left
+# as they are, and their number is printed too.
 [layer_module_targets]
 "attn.o_proj" = [
     "self_attn.o_proj",
@@ -148,6 +150,7 @@ enable_shell = false
     "self_attn.o_b_proj",
     "conv.out_proj",
     "self_attn.out_proj",
+    "mixer.o_proj",
 ]
 "mlp.down_proj" = [
     "mlp.down_proj",
@@ -159,6 +162,8 @@ enable_shell = false
     "feed_forward.experts.*.w2",
     "shared_mlp.output_linear",
     "moe.experts.*.output_linear",
+    "mixer.down_proj",
+    "mixer.shared_experts.down_proj",
 ]
 
 # Dataset of prompts to use for automatically determining the response prefix.

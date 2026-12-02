@@ -15,7 +15,12 @@ from peft import LoraConfig, get_peft_model
 from peft.tuners.tuners_utils import BaseTunerLayer
 from pydantic import ValidationError
 from torch import nn
-from transformers import PretrainedConfig, PreTrainedModel
+from transformers import (
+    NemotronHConfig,
+    NemotronHForCausalLM,
+    PretrainedConfig,
+    PreTrainedModel,
+)
 
 from heretic.config import Settings, default_layer_module_targets
 from heretic.model import Model
@@ -164,6 +169,52 @@ class LayerModuleTargetsTest(unittest.TestCase):
         self.assertEqual(len(found), 3)
         self.assertIn(layer.get_submodule("mlp.shared_expert.down_proj"), found)
 
+    def test_default_nemotron_h_paths(self):
+        # Each NemotronH layer has a single mixer: Mamba-2, an MLP, attention or MoE.
+        torch.manual_seed(0)
+        config = NemotronHConfig(
+            vocab_size=64,
+            hidden_size=16,
+            intermediate_size=32,
+            num_attention_heads=2,
+            num_key_value_heads=1,
+            head_dim=8,
+            mamba_num_heads=2,
+            mamba_head_dim=8,
+            ssm_state_size=4,
+            n_groups=1,
+            n_routed_experts=4,
+            num_experts_per_tok=2,
+            moe_intermediate_size=8,
+            moe_shared_expert_intermediate_size=8,
+            n_group=1,
+            topk_group=1,
+            layers_block_type=["linear_attention", "mlp", "full_attention", "moe"],
+        )
+        model = Model.__new__(Model)
+        model.settings = Settings.model_construct(
+            model="test/model",
+            layer_module_targets=default_layer_module_targets(),
+        )
+        model.model = NemotronHForCausalLM(config)
+
+        # PEFT doesn't add adapters to the output projection of Mamba-2.
+        self.assertEqual(model.get_layer_modules(0), {})
+        for layer_index, (component, name) in enumerate(
+            [
+                ("mlp.down_proj", "mixer.down_proj"),
+                ("attn.o_proj", "mixer.o_proj"),
+                # The routed experts are fused into a parameter.
+                ("mlp.down_proj", "mixer.shared_experts.down_proj"),
+            ],
+            start=1,
+        ):
+            layer = model.get_layers()[layer_index]
+            self.assertEqual(
+                model.get_layer_modules(layer_index),
+                {component: [layer.get_submodule(name)]},
+            )
+
     def test_custom_architecture_paths(self):
         model = make_model(
             [CustomLayer(), CustomLayer()],
@@ -184,13 +235,15 @@ class LayerModuleTargetsTest(unittest.TestCase):
 
     def test_empty_configuration_selects_nothing(self):
         model = make_model([StandardLayer()], {})
-        with self.assertRaisesRegex(AssertionError, "No modifiable modules"):
-            model.get_layer_modules(0)
+        self.assertEqual(model.get_layer_modules(0), {})
 
     def test_missing_modules_include_diagnostics(self):
         model = make_model([CustomLayer()])
-        with self.assertRaisesRegex(AssertionError, r"attention.o_proj \(8->4\)"):
-            model.get_layer_modules(0)
+        self.assertEqual(model.get_layer_modules(0), {})
+        self.assertIn(
+            "attention.o_proj (8->4)",
+            model.describe_unmodifiable_layer(0),
+        )
 
     def test_glob_matches_multiple_experts(self):
         class Experts(nn.Module):
@@ -214,10 +267,9 @@ class LayerModuleTargetsTest(unittest.TestCase):
         )
         self.assertEqual(list(model.get_layer_modules(1)), ["attn.o_proj"])
 
-    def test_unmatched_pattern_fails_on_layer_discovery(self):
+    def test_unmatched_pattern_selects_nothing(self):
         model = make_model([CustomLayer()], {"mlp.down_proj": ["missing.down_proj"]})
-        with self.assertRaisesRegex(AssertionError, "No modifiable modules"):
-            model.get_layer_modules(0)
+        self.assertEqual(model.get_layer_modules(0), {})
 
     def test_overlapping_patterns_are_deduplicated(self):
         model = make_model(
@@ -272,8 +324,7 @@ class LayerModuleTargetsTest(unittest.TestCase):
                     internal_name,
                     dict(model.get_layers()[0].named_modules()),
                 )
-                with self.assertRaisesRegex(AssertionError, "No modifiable modules"):
-                    model.get_layer_modules(0)
+                self.assertEqual(model.get_layer_modules(0), {})
 
     def test_incompatible_output_size_is_rejected(self):
         layer = CustomLayer()

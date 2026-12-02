@@ -145,5 +145,58 @@ class ModelLoadingTests(unittest.TestCase):
                 self.assertIn(f"auto: {error}", str(raised.exception))
 
 
+def loaded_model_from(module: str) -> Any:
+    # A loaded model whose class is defined in the given module.
+    model_class = type(
+        "NemotronHForCausalLM",
+        (),
+        {"__module__": module, "dtype": torch.bfloat16},
+    )
+    return model_class()
+
+
+class RemoteCodeTests(unittest.TestCase):
+    def load(self, model: Model, loaded_model: Any) -> Mock:
+        model_class = Mock()
+        model_class.from_pretrained.return_value = loaded_model
+        with (
+            patch("heretic.model.get_model_class", return_value=model_class),
+            patch("heretic.model.empty_cache"),
+        ):
+            model._load_model_with_dtype_fallback()
+        return model_class
+
+    def test_model_implemented_by_transformers_is_reloaded_without_remote_code(
+        self,
+    ) -> None:
+        # E.g. NemotronH, whose repository also has code that needs mamba-ssm.
+        model = make_model_for_loading_test(["auto"])
+        loaded_model = loaded_model_from(
+            "transformers.models.nemotron_h.modeling_nemotron_h"
+        )
+
+        self.load(model, loaded_model)
+        model_class = self.load(model, loaded_model)
+
+        self.assertEqual(model.trusted_models, set())
+        self.assertIsNone(
+            model_class.from_pretrained.call_args.kwargs["trust_remote_code"]
+        )
+
+    def test_model_with_remote_code_is_reloaded_without_asking_again(self) -> None:
+        model = make_model_for_loading_test(["auto"])
+        loaded_model = loaded_model_from(
+            "transformers_modules.vendor.model.modeling_model"
+        )
+
+        self.load(model, loaded_model)
+        model_class = self.load(model, loaded_model)
+
+        self.assertEqual(model.trusted_models, {"test-model"})
+        self.assertTrue(
+            model_class.from_pretrained.call_args.kwargs["trust_remote_code"]
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
