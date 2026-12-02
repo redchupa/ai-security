@@ -45,7 +45,7 @@
 
 - [x] GGUF 입력 시 트레이스백 대신 명확한 거부 메시지 (#533)
 - [x] 업로드 사이에 Hugging Face 토큰 유지 (#142, PR #492와 #366 중 더 단순한 쪽)
-- [ ] Rich 진행 막대가 겹쳐 그려짐 (#266, PR #457)
+- [x] Rich 진행 막대가 겹쳐 그려짐 (#266, PR #457) — 모든 막대를 Rich 화면 하나에 표시하고 tqdm 서식 유지
 - [x] dtype 폴백: 복구 불가능한 오류는 재시도하지 않고, 오류 메시지 개선 (PR #435, #434)
 - [x] 빈 프롬프트 집합을 가진 scorer 거부 (PR #408)
 - [x] 사전 정의 동작이 실패하면 오류 코드로 종료 (PR #518)
@@ -69,7 +69,9 @@
 
 - [x] Qwen3-Next (#181) — PEFT가 Transformers 5에서 전문가가 합쳐진 MoE 모델 25종의 밀집·공유 전문가
       `down_proj`를 LoRA 대상에서 빼던 문제. `tiny-random/qwen3-next-moe`로 검증(80B 실물은 16GB 초과)
-- [ ] NemotronH (#147, #166)
+- [x] NemotronH (#147, #166) — 기본 대상에 `mixer.o_proj`·`mixer.down_proj`·`mixer.shared_experts.down_proj`를
+      추가하고, PEFT가 어댑터를 거부하는 Mamba-2 층은 건너뛴다. `nvidia/Nemotron-H-4B-Instruct-128K`로 검증
+      (20시행에서 거부 100/100 → 11/100, KLD 1.05)
 - [ ] Hy3 (#436) — 보류: 구조는 지원된다(Transformers 5.18에 내장 구현이 있고, `tiny-random/hy3`가 master에서
       코드 변경 없이 끝까지 동작). 보고된 오류는 Heretic 1.4와 예전 Transformers에서 FP8 체크포인트
       (`tencent/Hy3-FP8`)로 났는데, FP8 작은 변형이 없고 실물은 16GB로 검증할 수 없어 FP8 경로는 확인하지 못했다
