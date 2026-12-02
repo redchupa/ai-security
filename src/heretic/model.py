@@ -34,7 +34,7 @@ from transformers.generation import (
 from transformers.utils import TRANSFORMERS_DYNAMIC_MODULE_NAME
 
 from .config import DEFAULT_LAYER_MODULE_TARGETS, QuantizationMethod, Settings
-from .system import empty_cache
+from .system import cuda_may_use_system_memory, empty_cache, limit_cuda_memory
 from .utils import Prompt, format_exception, print
 
 
@@ -327,6 +327,8 @@ class Model:
 
         check_model_resident(self.model)
 
+        self._limit_memory_for_automatic_batch_sizes()
+
         print(f"* Transformer model with [bold]{len(self.get_layers())}[/] layers")
 
         all_components = {}
@@ -354,6 +356,31 @@ class Model:
                 f"* [bold]{len(layers_without_modules)}[/] layers without modifiable "
                 f"modules are left as they are (such as layer {layers_without_modules[0]}: "
                 f"{type(self.get_layers()[layers_without_modules[0]]).__name__})"
+            )
+
+    def _limit_memory_for_automatic_batch_sizes(self):
+        # Automatic batch sizes are halved when a device runs out of memory.
+        # If the driver moves allocations into system memory instead of failing
+        # them, inference becomes very slow without an error, and the batch size
+        # is never reduced. Limiting PyTorch to the memory available after loading
+        # the model makes it raise the error itself.
+        if self.settings.batch_size != 0 or not cuda_may_use_system_memory():
+            return
+
+        devices = sorted(
+            {
+                parameter.device
+                for parameter in self.model.parameters()
+                if parameter.device.type == "cuda"
+            },
+            key=str,
+        )
+
+        for device, limit in limit_cuda_memory(devices).items():
+            print(
+                f"* Limiting memory use on [bold]{device}[/] to "
+                f"[bold]{limit / 1024**3:.1f} GB[/], so that batches that don't fit "
+                "fail instead of spilling into system memory"
             )
 
     def apply_lora(self, lora_rank: int):

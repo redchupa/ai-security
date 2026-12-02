@@ -9,6 +9,7 @@ import platform
 import re
 import subprocess
 import sys
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -45,6 +46,42 @@ def empty_cache():
         torch.mps.empty_cache()
 
     gc.collect()
+
+
+# Memory that limit_cuda_memory leaves unused on each device, for allocations
+# that don't go through PyTorch (such as CUDA's own) and for other processes.
+CUDA_MEMORY_HEADROOM = 512 * 1024**2
+
+
+def cuda_may_use_system_memory() -> bool:
+    """
+    Whether CUDA allocations may be moved into system memory instead of failing
+    when a device runs out of memory, as the NVIDIA driver does on Windows
+    unless its "CUDA - Sysmem Fallback Policy" says otherwise.
+    """
+    return (
+        sys.platform == "win32"
+        and torch.cuda.is_available()
+        and getattr(torch.version, "hip", None) is None
+    )
+
+
+def limit_cuda_memory(devices: Iterable[torch.device]) -> dict[torch.device, int]:
+    """
+    Limits the memory PyTorch may use on each of the CUDA devices to what is
+    available now: the memory this process holds, plus the free memory except
+    for some headroom. PyTorch raises an out-of-memory error for allocations
+    beyond the limit. Returns the limits in bytes.
+    """
+    limits = {}
+
+    for device in devices:
+        free, total = torch.cuda.mem_get_info(device)
+        limit = torch.cuda.memory_reserved(device) + max(free - CUDA_MEMORY_HEADROOM, 0)
+        torch.cuda.set_per_process_memory_fraction(min(limit / total, 1.0), device)
+        limits[device] = limit
+
+    return limits
 
 
 def get_nvidia_driver_version() -> str | None:
