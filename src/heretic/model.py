@@ -11,6 +11,7 @@ from typing import Any, TypeAlias, TypeVar, cast
 import huggingface_hub
 import torch
 from peft import LoraConfig, PeftModel, get_peft_model
+from peft.tuners.lora import LoraLayer
 from peft.tuners.tuners_utils import BaseTunerLayer
 from torch import FloatTensor, LongTensor, Tensor
 from torch.nn import Module, ModuleList
@@ -265,6 +266,9 @@ class Model:
     def __init__(self, settings: Settings):
         self.settings = settings
         self.needs_reload = False
+        # CPU copies of the base weights of the modules whose adapters have been
+        # merged, by module name (see merge_lora).
+        self.original_weights: dict[str, Tensor] = {}
 
         self.revision_kwargs = {}
         if settings.model_commit is not None:
@@ -370,6 +374,7 @@ class Model:
         # self.peft_config is a LoraConfig object rather than a dictionary,
         # so the result is a PeftModel rather than a PeftMixedModel.
         self.model = cast(PeftModel, get_peft_model(self.model, self.peft_config))
+        self.original_weights = {}
 
         # PEFT initializes A randomly from the global RNG. B is zero, so this doesn't
         # change the model, but zeroing A too keeps saved adapters reproducible.
@@ -379,6 +384,63 @@ class Model:
         for name, module in self.model.named_modules():
             if ("lora_A" in name or "lora_B" in name) and hasattr(module, "weight"):
                 torch.nn.init.zeros_(module.weight)
+
+    def merge_lora(self) -> None:
+        """
+        Merges the LoRA adapters into the base weights, exactly as exporting
+        the merged model does, so that evaluating, chatting and benchmarking
+        see the weights of the exported model.
+
+        Applying an adapter beside its base weight, as PEFT does while it is not
+        merged, computes in higher precision than the merged weight, which is
+        rounded to the model's dtype. The results differ, so trials scored with
+        unmerged adapters would not get the scores of the exported model (see
+        https://github.com/p-e-w/heretic/issues/490).
+
+        The original weights of the merged modules are kept in CPU memory,
+        so that reset_model() can restore them exactly.
+        """
+        if self.settings.quantization == QuantizationMethod.BNB_4BIT:
+            # 4-bit weights can't hold the merged weights, and get_merged_model()
+            # merges the adapters into the unquantized model instead.
+            return
+
+        with torch.no_grad():
+            for name, module in self.model.named_modules():
+                if not isinstance(module, LoraLayer) or module.merged:
+                    continue
+
+                # Adapters of modules that the modifier didn't change are zero, and
+                # merging them wouldn't change the weights, so they are skipped.
+                if not any(
+                    cast(Tensor, module.lora_A[adapter].weight).any()
+                    and cast(Tensor, module.lora_B[adapter].weight).any()
+                    for adapter in module.active_adapters
+                ):
+                    continue
+
+                if name not in self.original_weights:
+                    weight = cast(Tensor, module.get_base_layer().weight)
+                    self.original_weights[name] = weight.detach().to("cpu", copy=True)
+
+                module.merge()
+
+    def _restore_original_weights(self) -> None:
+        """
+        Undoes merge_lora().
+        """
+        with torch.no_grad():
+            for name, module in self.model.named_modules():
+                if not isinstance(module, LoraLayer) or not module.merged:
+                    continue
+
+                # Unmerging subtracts the adapters again, which doesn't restore
+                # the original weight exactly because the merged weight was rounded,
+                # so the original weight is copied back afterwards.
+                module.unmerge()
+                cast(Tensor, module.get_base_layer().weight).copy_(
+                    self.original_weights[name]
+                )
 
     def _load_model_with_dtype_fallback(self) -> None:
         failures: list[tuple[str, str]] = []
@@ -528,10 +590,14 @@ class Model:
         else:
             # Non-quantized model - can merge directly
             print("* Merging LoRA adapters into base model...")
-            merged_model = self.model.merge_and_unload()
-            # merge_and_unload() modifies self.model in-place, destroying LoRA adapters.
+            # The adapters are normally merged already, and unload() removes them
+            # without merging them again.
+            self.merge_lora()
+            merged_model = self.model.unload()
+            # unload() modifies self.model in-place, destroying LoRA adapters.
             # Mark for full reload if user switches trials later.
             self.needs_reload = True
+            self.original_weights = {}
             return merged_model
 
     def reset_model(self) -> bool:
@@ -553,6 +619,7 @@ class Model:
             current_model = getattr(self.model.config, "name_or_path", None)
 
         if current_model == self.settings.model and not self.needs_reload:
+            self._restore_original_weights()
             # Reset LoRA adapters to zero (identity transformation).
             # Zeroing A as well ensures that adapter weights of modules not modified
             # by the next trial don't depend on what previous trials did.
@@ -561,6 +628,7 @@ class Model:
 
         # Purge existing model object from memory to make space.
         self.model = None
+        self.original_weights = {}
         empty_cache()
 
         quantization_config = self._get_quantization_config(
