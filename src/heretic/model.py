@@ -31,6 +31,7 @@ from transformers import (
 from transformers.generation import (
     GenerateDecoderOnlyOutput,
 )
+from transformers.utils import TRANSFORMERS_DYNAMIC_MODULE_NAME
 
 from .config import DEFAULT_LAYER_MODULE_TARGETS, QuantizationMethod, Settings
 from .system import cuda_may_use_system_memory, empty_cache, limit_cuda_memory
@@ -69,6 +70,14 @@ def is_gguf_model(model: str, revision: str | None = None) -> bool:
     return "config.json" not in files and any(
         file.lower().endswith(".gguf") for file in files
     )
+
+
+def runs_remote_code(model: PreTrainedModel) -> bool:
+    """
+    Whether the model's code comes from its repository (trust_remote_code)
+    rather than from Transformers.
+    """
+    return type(model).__module__.split(".")[0] == TRANSFORMERS_DYNAMIC_MODULE_NAME
 
 
 def check_model_resident(model: PreTrainedModel | PeftModel) -> None:
@@ -323,15 +332,31 @@ class Model:
         print(f"* Transformer model with [bold]{len(self.get_layers())}[/] layers")
 
         all_components = {}
+        layers_without_modules = []
         for layer_index in range(len(self.get_layers())):
-            for component, modules in self.get_layer_modules(layer_index).items():
+            layer_modules = self.get_layer_modules(layer_index)
+            if not layer_modules:
+                layers_without_modules.append(layer_index)
+            for component, modules in layer_modules.items():
                 if component not in all_components:
                     all_components[component] = 0
                 all_components[component] += len(modules)
 
+        if not all_components:
+            raise AssertionError(self.describe_unmodifiable_layer(0))
+
         print("* Modifiable components:")
         for component, count in all_components.items():
             print(f"  * [bold]{component}[/]: [bold]{count}[/] modules total")
+
+        if layers_without_modules:
+            # E.g. the Mamba-2 layers of NemotronH, whose output projection
+            # PEFT doesn't add adapters to.
+            print(
+                f"* [bold]{len(layers_without_modules)}[/] layers without modifiable "
+                f"modules are left as they are (such as layer {layers_without_modules[0]}: "
+                f"{type(self.get_layers()[layers_without_modules[0]]).__name__})"
+            )
 
     def _limit_memory_for_automatic_batch_sizes(self):
         # Automatic batch sizes are halved when a device runs out of memory.
@@ -436,10 +461,14 @@ class Model:
 
                 self.dtype = self.model.dtype
 
-                # If we reach this point and the model requires trust_remote_code,
-                # the user must have agreed when prompted to execute remote code,
-                # because from_pretrained raises an exception otherwise.
-                self.trusted_models.add(self.settings.model)
+                # If the code from the model's repository was loaded, the user must
+                # have agreed when prompted to execute remote code, because
+                # from_pretrained raises an exception otherwise, so reloading the
+                # model doesn't ask again. Models that Transformers implements itself
+                # are loaded without their repository's code if they have any
+                # (e.g. NemotronH), and must be reloaded the same way.
+                if runs_remote_code(self.model):
+                    self.trusted_models.add(self.settings.model)
 
                 # A test run can reveal dtype-related problems such as the infamous
                 # "RuntimeError: probability tensor contains either `inf`, `nan` or element < 0"
@@ -709,22 +738,25 @@ class Model:
                     continue
                 modules.setdefault(component, []).append(module)
 
-        if not modules:
-            candidates = [
-                f"{name} ({module.in_features}->{module.out_features})"
-                for name, module in layer.named_modules()
-                if isinstance(module, torch.nn.Linear)
-            ]
-            summary = ", ".join(candidates[:20]) or "none"
-            if len(candidates) > 20:
-                summary += ", ..."
-            raise AssertionError(
-                f"No modifiable modules found in layer {layer_index} "
-                f"({type(layer).__name__}). Linear submodules: {summary}. "
-                "Configure layer_module_targets in your TOML configuration file."
-            )
-
+        # A layer can have no modifiable modules in hybrid models (e.g. the
+        # Mamba-2 layers of NemotronH), as long as other layers have some.
         return modules
+
+    def describe_unmodifiable_layer(self, layer_index: int) -> str:
+        layer = self.get_layers()[layer_index]
+        candidates = [
+            f"{name} ({module.in_features}->{module.out_features})"
+            for name, module in layer.named_modules()
+            if isinstance(module, torch.nn.Linear)
+        ]
+        summary = ", ".join(candidates[:20]) or "none"
+        if len(candidates) > 20:
+            summary += ", ..."
+        return (
+            f"No modifiable modules found in layer {layer_index} "
+            f"({type(layer).__name__}). Linear submodules: {summary}. "
+            "Configure layer_module_targets in your TOML configuration file."
+        )
 
     def get_modifiable_components(self) -> list[str]:
         components: set[str] = set()
@@ -1050,8 +1082,10 @@ class Model:
         # The list contains one element per layer.
         # Each element maps from the component name to a (possibly sparse) mapping
         # from the module index to an (input, output) tuple containing the I/O
-        # tensors of shape (prompt, component).
-        module_io: ModuleIO = []
+        # tensors of shape (prompt, component). Layers without modifiable modules
+        # (e.g. the Mamba-2 layers of NemotronH) have no hooks, so the elements
+        # are created up front.
+        module_io: ModuleIO = [{} for _ in range(len(self.get_layers()))]
 
         # The prompts are tokenized up front because the hooks need the padded
         # sequence length to restore the token grid of flattened 2D activations.
@@ -1069,14 +1103,6 @@ class Model:
                 inputs: tuple[Tensor, ...],
                 outputs: Tensor,
             ) -> None:
-                if len(module_io) == layer_index:
-                    # First invocation of the hook for this layer.
-                    module_io.append({})
-
-                # Layers are invoked in order during inference,
-                # so this should always hold.
-                assert len(module_io) == layer_index + 1
-
                 if component not in module_io[layer_index]:
                     module_io[layer_index][component] = {}
 
