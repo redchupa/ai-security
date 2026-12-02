@@ -120,6 +120,11 @@ memory. On an RTX 3090, with the default configuration, processing
 [Qwen3-4B-Instruct-2507](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507)
 takes about 30-40 minutes.
 
+On Windows, the NVIDIA driver can let GPU memory overflow into system memory
+instead of reporting that it ran out, which makes processing much slower.
+To prevent that, set "CUDA - Sysmem Fallback Policy" to "Prefer No Sysmem Fallback"
+under "Manage 3D settings" in the NVIDIA Control Panel, or set `batch_size` explicitly.
+
 After Heretic has finished processing a model, you are given the choice to
 save the model, upload it to Hugging Face, chat with it to test how well it works,
 run standard benchmarks on it, or any combination of those actions.
