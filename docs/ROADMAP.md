@@ -64,8 +64,16 @@
 - [x] 시작 시 벤치마크 대신 적응형 배치 크기 (#248, PR #390)
 - [x] 설정 튜토리얼 문서 (#530) — `docs/configuration.md`
 
-아키텍처 지원 요청(#181, #147, #166, #529, #436, #589)은 GPU와 해당 모델이 있어야 검증할 수
-있으므로, 검증 수단이 생길 때까지 보류한다.
+아키텍처 지원 요청 — 16GB GPU(RTX 5070 Ti)와 작은 변형 모델(`tiny-random/*`)로 검증할 수 있는 것만
+처리하고, 나머지는 이유를 적어 둔다.
+
+- [ ] Qwen3-Next (#181)
+- [x] NemotronH (#147, #166) — 기본 대상에 `mixer.o_proj`·`mixer.down_proj`·`mixer.shared_experts.down_proj`를
+      추가하고, PEFT가 어댑터를 거부하는 Mamba-2 층은 건너뛴다. `nvidia/Nemotron-H-4B-Instruct-128K`로 검증
+      (20시행에서 거부 100/100 → 11/100, KLD 1.05)
+- [ ] Hy3 (#436)
+- [ ] Llama-3.3-Nemotron-Super (#529)
+- [ ] 루프 모델 Dory (#589)
 
 ## 4단계 — `ai-security` 방향 (결정 3 이후)
 
