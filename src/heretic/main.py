@@ -730,6 +730,8 @@ def run():
         modifier.reset_model(ctx)
         print(f"* Modifying model using {modifier_name}...")
         modifier.modify_model(ctx, parameters)
+        # Scores must be those of the exported model, which has merged weights.
+        model.merge_lora()
         print("* Evaluating...")
         scores = evaluator.get_scores()
         objective_values = evaluator.get_objective_values(scores)
@@ -1036,6 +1038,8 @@ def run():
                     trial.user_attrs["parameters"]  # ty: ignore[unresolved-attribute]
                 )
                 modifier.modify_model(ctx, parameters)
+                # Chatting and benchmarking use the weights of the exported model.
+                model.merge_lora()
 
             reset_trial_model()
 
