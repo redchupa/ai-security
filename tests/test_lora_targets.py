@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2025-2026  Philipp Emanuel Weidmann <pew@worldwidemann.com> + contributors
 
+import re
 import unittest
 from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import patch
 
 import torch
+from peft import LoraConfig, get_peft_model
 from peft.tuners.lora import LoraLayer
 from transformers import (
     DeepseekV3Config,
@@ -40,7 +43,7 @@ class LoraTargetTests(unittest.TestCase):
     """
     Every module that Heretic modifies needs a LoRA adapter. PEFT rewrites the
     targets of MoE models whose experts Transformers 5 fused, which dropped dense
-    and shared-expert projections.
+    and shared-expert projections before PEFT 0.22.
     """
 
     def _check_all_modules_have_adapters(
@@ -156,6 +159,34 @@ class LoraTargetTests(unittest.TestCase):
                 "mlp.down_proj",
             ],
         )
+
+    def test_dropped_target_raises(self) -> None:
+        # PEFT rewrites the targets in place, so a target it drops is also gone
+        # from the configuration afterwards. Simulate that for one module.
+        torch.manual_seed(0)
+        config = LlamaConfig(
+            vocab_size=64,
+            hidden_size=16,
+            intermediate_size=32,
+            num_hidden_layers=2,
+            num_attention_heads=2,
+            num_key_value_heads=2,
+        )
+        model = _model(LlamaForCausalLM(config))
+        dropped = "model.layers.1.mlp.down_proj"
+
+        def get_peft_model_dropping_target(
+            transformers_model: PreTrainedModel,
+            peft_config: LoraConfig,
+        ) -> Any:
+            peft_config.target_modules = [
+                name for name in peft_config.target_modules or [] if name != dropped
+            ]
+            return get_peft_model(transformers_model, peft_config)
+
+        with patch("heretic.model.get_peft_model", get_peft_model_dropping_target):
+            with self.assertRaisesRegex(Exception, re.escape(dropped)):
+                model.apply_lora(2)
 
 
 if __name__ == "__main__":

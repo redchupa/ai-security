@@ -5,7 +5,7 @@ import json
 import re
 import uuid
 from dataclasses import asdict
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -70,7 +70,7 @@ class JSONL(Logger):
         else:
             records = [{"event": get_event_name(event), **asdict(event)}]
 
-        time = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        time = datetime.now(UTC).isoformat(timespec="seconds")
         lines = [
             json.dumps({"time": time, "run": self.run, **record}, ensure_ascii=False)
             + "\n"

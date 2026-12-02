@@ -2,8 +2,8 @@
 # Copyright (C) 2025-2026  Philipp Emanuel Weidmann <pew@worldwidemann.com> + contributors
 
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, suppress
-from datetime import datetime, timezone
+from contextlib import suppress
+from datetime import UTC, datetime
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any, TypeAlias, TypeVar, cast
@@ -217,46 +217,24 @@ def is_out_of_memory_error(error: BaseException) -> bool:
     return False
 
 
-@contextmanager
-def no_peft_target_conversion() -> Iterator[None]:
-    """
-    With Transformers 5, PEFT rewrites the targets of MoE models whose experts were
-    fused in Transformers 5 (e.g. Qwen3-Next, DeepSeek V3 and GLM-4 MoE), so that
-    adapters made with Transformers 4 still load. Before PEFT 0.22 (which requires
-    Python 3.11), it took every target whose name ends like an expert's projection
-    (e.g. "down_proj") for an expert, and dropped it, including the dense and
-    shared-expert projections that Heretic modifies (huggingface/peft#3711).
-    Heretic's adapters are new, so there is nothing to convert.
-    """
-    try:
-        from peft.utils import transformers_weight_conversion as conversion
-
-        convert = conversion.convert_peft_config_for_transformers
-    except (ImportError, AttributeError):
-        # This version of PEFT doesn't convert targets.
-        yield
-        return
-
-    conversion.convert_peft_config_for_transformers = lambda *args, **kwargs: None  # ty: ignore[invalid-assignment]
-    try:
-        yield
-    finally:
-        conversion.convert_peft_config_for_transformers = convert
-
-
 def add_lora_adapters(model: PreTrainedModel, peft_config: LoraConfig) -> PeftModel:
     """
     Adds LoRA adapters to exactly the modules in the configuration's target_modules.
     """
-    with no_peft_target_conversion():
-        # peft_config is a LoraConfig object rather than a dictionary,
-        # so the result is a PeftModel rather than a PeftMixedModel.
-        peft_model = cast(PeftModel, get_peft_model(model, peft_config))
+    # The modifiers rely on every target having an adapter. With Transformers 5,
+    # PEFT rewrites the targets of MoE models whose experts were fused, in place,
+    # and before PEFT 0.22, that dropped dense and shared-expert projections such
+    # as "mlp.shared_expert.down_proj" (huggingface/peft#3711). So the targets are
+    # checked as they were before PEFT saw them.
+    target_modules = list(peft_config.target_modules or [])
 
-    # The modifiers rely on every target having an adapter.
+    # peft_config is a LoraConfig object rather than a dictionary,
+    # so the result is a PeftModel rather than a PeftMixedModel.
+    peft_model = cast(PeftModel, get_peft_model(model, peft_config))
+
     missing = [
         name
-        for name in peft_config.target_modules or []
+        for name in target_modules
         if not isinstance(model.get_submodule(name), LoraLayer)
     ]
     if missing:
@@ -272,7 +250,7 @@ def add_lora_adapters(model: PreTrainedModel, peft_config: LoraConfig) -> PeftMo
 # which makes the residuals, and therefore the modified model, depend on the day
 # Heretic is run. Rendering templates with a fixed date keeps results reproducible.
 def strftime_fixed_date(format: str) -> str:
-    return datetime(2026, 1, 1, tzinfo=timezone.utc).strftime(format)
+    return datetime(2026, 1, 1, tzinfo=UTC).strftime(format)
 
 
 def chat_template_supports_system_role(tokenizer: PreTrainedTokenizerBase) -> bool:
