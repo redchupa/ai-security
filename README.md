@@ -122,8 +122,11 @@ takes about 30-40 minutes.
 
 On Windows, the NVIDIA driver can let GPU memory overflow into system memory
 instead of reporting that it ran out, which makes processing much slower.
-To prevent that, set "CUDA - Sysmem Fallback Policy" to "Prefer No Sysmem Fallback"
-under "Manage 3D settings" in the NVIDIA Control Panel, or set `batch_size` explicitly.
+When it determines batch sizes automatically, Heretic therefore limits its
+memory use on each GPU to what is available after loading the model. With an
+explicit `batch_size`, setting "CUDA - Sysmem Fallback Policy" to
+"Prefer No Sysmem Fallback" under "Manage 3D settings" in the NVIDIA Control Panel
+has the same effect.
 
 After Heretic has finished processing a model, you are given the choice to
 save the model, upload it to Hugging Face, chat with it to test how well it works,
