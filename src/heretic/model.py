@@ -6,7 +6,7 @@ from contextlib import suppress
 from datetime import datetime, timezone
 from fnmatch import fnmatchcase
 from pathlib import Path
-from typing import Any, TypeAlias, cast
+from typing import Any, TypeAlias, TypeVar, cast
 
 import huggingface_hub
 import torch
@@ -34,7 +34,7 @@ from transformers.generation import (
 
 from .config import DEFAULT_LAYER_MODULE_TARGETS, QuantizationMethod, Settings
 from .system import empty_cache
-from .utils import Prompt, batchify, format_exception, print
+from .utils import Prompt, format_exception, print
 
 
 def get_model_class(
@@ -175,6 +175,36 @@ def _select_final_token_activations(
         f"Expected 2D or 3D module activation tensor, got {tensor.dim()}D "
         f"tensor with shape {tuple(tensor.shape)}"
     )
+
+
+T = TypeVar("T")
+
+
+# Parts of the messages of the RuntimeErrors that backends other than CUDA
+# (e.g. MPS) and the CPU allocator raise when they run out of memory.
+OUT_OF_MEMORY_MESSAGES = [
+    "out of memory",
+    "not enough memory",
+    "can't allocate memory",
+]
+
+
+def is_out_of_memory_error(error: BaseException) -> bool:
+    """
+    Whether the error, or an error that caused it, means that a device
+    ran out of memory.
+    """
+    current: BaseException | None = error
+    while current is not None:
+        # Raised by CUDA (torch.cuda.OutOfMemoryError is the same class).
+        if isinstance(current, torch.OutOfMemoryError):
+            return True
+        if isinstance(current, RuntimeError):
+            message = str(current).lower()
+            if any(text in message for text in OUT_OF_MEMORY_MESSAGES):
+                return True
+        current = current.__cause__ or current.__context__
+    return False
 
 
 # Some chat templates (e.g. gpt-oss) insert the current date into the prompt,
@@ -786,22 +816,85 @@ class Model:
             skip_special_tokens=skip_special_tokens,
         )
 
+    def get_batch_size(self, kind: str) -> int:
+        """
+        Returns the batch size for a kind of batched inference
+        ("responses", "residuals", "logits" or "module_io").
+        """
+        if self.settings.batch_size > 0:
+            return self.settings.batch_size
+
+        # Automatic batch sizes are recorded in the settings, so that continued
+        # and reproduced runs use them too.
+        return self.settings.batch_sizes.setdefault(
+            kind,
+            self.settings.max_batch_size,
+        )
+
+    def _run_batched(
+        self,
+        kind: str,
+        prompts: list[Prompt],
+        process: Callable[[list[Prompt]], T],
+    ) -> list[T]:
+        """
+        Applies `process` to consecutive batches of the prompts,
+        and returns the results in order.
+
+        If the batch size is determined automatically (batch_size = 0) and the
+        device runs out of memory, the batch is retried with half as many prompts,
+        and that batch size is kept for this kind of inference.
+        """
+        results: list[T] = []
+        start = 0
+
+        while start < len(prompts):
+            batch = prompts[start : start + self.get_batch_size(kind)]
+
+            out_of_memory = False
+            try:
+                results.append(process(batch))
+            except Exception as error:
+                if (
+                    self.settings.batch_size > 0
+                    or len(batch) == 1
+                    or not is_out_of_memory_error(error)
+                ):
+                    raise
+                out_of_memory = True
+
+            if out_of_memory:
+                # The memory used by the failed attempt is referenced by the
+                # exception's traceback, so it can only be released here, once
+                # the exception is gone, rather than in the except block.
+                empty_cache()
+                batch_size = len(batch) // 2
+                print(
+                    f"* [yellow]Ran out of memory with a batch size of [bold]{len(batch)}[/] "
+                    f"for {kind}, retrying with [bold]{batch_size}[/][/]"
+                )
+                self.settings.batch_sizes[kind] = batch_size
+                continue
+
+            start += len(batch)
+
+        return results
+
     def get_responses_batched(
         self,
         prompts: list[Prompt],
         skip_special_tokens: bool = False,
     ) -> list[str]:
-        responses = []
+        batches = self._run_batched(
+            "responses",
+            prompts,
+            lambda batch: self.get_responses(
+                batch,
+                skip_special_tokens=skip_special_tokens,
+            ),
+        )
 
-        for batch in batchify(prompts, self.settings.batch_size):
-            responses.extend(
-                self.get_responses(
-                    batch,
-                    skip_special_tokens=skip_special_tokens,
-                )
-            )
-
-        return responses
+        return [response for batch in batches for response in batch]
 
     def get_residuals(
         self,
@@ -883,15 +976,14 @@ class Model:
         prompts: list[Prompt],
         winsorization_quantile: float = 1.0,
     ) -> Tensor:
-        residuals = []
-
-        for batch in batchify(prompts, self.settings.batch_size):
-            residuals.append(
-                self.get_residuals(
-                    batch,
-                    winsorization_quantile=winsorization_quantile,
-                )
-            )
+        residuals = self._run_batched(
+            "residuals",
+            prompts,
+            lambda batch: self.get_residuals(
+                batch,
+                winsorization_quantile=winsorization_quantile,
+            ),
+        )
 
         return torch.cat(residuals, dim=0)
 
@@ -903,28 +995,26 @@ class Model:
         if not prompts:
             raise ValueError("prompts must not be empty")
 
-        running_sum = None
-        total_count = 0
-
-        for batch in batchify(prompts, self.settings.batch_size):
+        def get_sum(batch: list[Prompt]) -> Tensor:
             batch_residuals = self.get_residuals(
                 batch,
                 winsorization_quantile=winsorization_quantile,
             )
 
             # Accumulate in high precision on CPU to reduce peak VRAM usage.
-            batch_sum = batch_residuals.sum(dim=0, dtype=torch.float64).cpu()
+            return batch_residuals.sum(dim=0, dtype=torch.float64).cpu()
 
+        running_sum = None
+
+        for batch_sum in self._run_batched("residuals", prompts, get_sum):
             if running_sum is None:
                 running_sum = batch_sum
             else:
                 running_sum += batch_sum
 
-            total_count += batch_residuals.shape[0]
-
         assert running_sum is not None
 
-        return (running_sum / total_count).to(torch.float32)
+        return (running_sum / len(prompts)).to(torch.float32)
 
     def get_module_io(
         self,
@@ -1029,10 +1119,11 @@ class Model:
         # can depend on the prompt (in particular for MoE models).
         # In practice, inhomogeneous results should be very rare, but to be fully
         # generic, this logic is required.
-        module_io_batches: list[ModuleIO] = [
-            self.get_module_io(batch)
-            for batch in batchify(prompts, self.settings.batch_size)
-        ]
+        module_io_batches: list[ModuleIO] = self._run_batched(
+            "module_io",
+            prompts,
+            self.get_module_io,
+        )
 
         module_io: ModuleIO = []
 
@@ -1108,10 +1199,7 @@ class Model:
         return logits
 
     def get_logits_batched(self, prompts: list[Prompt]) -> Tensor:
-        logits = []
-
-        for batch in batchify(prompts, self.settings.batch_size):
-            logits.append(self.get_logits(batch))
+        logits = self._run_batched("logits", prompts, self.get_logits)
 
         return torch.cat(logits, dim=0)
 

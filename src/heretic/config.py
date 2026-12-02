@@ -397,27 +397,28 @@ class Settings(BaseSettings):
 
     batch_size: NonNegativeInt = Field(
         default=0,  # auto
-        description="Number of input sequences to process in parallel (0 = auto).",
+        description=(
+            "Number of input sequences to process in parallel (0 = auto). "
+            "With auto, each kind of inference starts with max_batch_size, "
+            "and halves its batch size whenever the device runs out of memory."
+        ),
     )
 
     max_batch_size: PositiveInt = Field(
         default=128,
-        description="Maximum batch size to try when automatically determining the optimal batch size.",
-        # When storing a settings object, the batch size is already fixed,
-        # either determined by the automatic mechanism or by explicit user choice.
+        description="Batch size to start with when batch sizes are determined automatically.",
+        # When storing a settings object, the batch sizes in use are recorded
+        # in batch_sizes, so the starting point is no longer needed.
         exclude=True,
     )
 
-    batch_size_test_prompts: DatasetSpecification = Field(
-        default=SingleDatasetSpecification(
-            dataset="mlabonne/harmless_alpaca",
-            split="train[:256]",
-            column="text",
+    batch_sizes: dict[str, PositiveInt] = Field(
+        default_factory=dict,
+        description=(
+            "Batch sizes for each kind of inference (responses, residuals, logits, module_io) "
+            "when batch_size is 0. They are determined automatically and recorded here, "
+            "so that continued and reproduced runs start with the same batch sizes."
         ),
-        description="Dataset of prompts to use for automatically determining the optimal batch size.",
-        # When storing a settings object, the batch size is already fixed,
-        # either determined by the automatic mechanism or by explicit user choice.
-        exclude=True,
     )
 
     max_response_length: PositiveInt = Field(

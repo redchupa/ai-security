@@ -34,10 +34,17 @@ device_map = "auto"
 offload_outputs_to_cpu = true
 
 # Number of input sequences to process in parallel (0 = auto).
+# With auto, each kind of inference starts with max_batch_size,
+# and halves its batch size whenever the device runs out of memory.
 batch_size = 0  # auto
 
-# Maximum batch size to try when automatically determining the optimal batch size.
+# Batch size to start with when batch sizes are determined automatically.
 max_batch_size = 128
+
+# Batch sizes for each kind of inference (responses, residuals, logits, module_io)
+# when batch_size is 0. They are determined automatically and recorded here,
+# so that continued and reproduced runs start with the same batch sizes.
+batch_sizes = {}
 
 # Maximum number of tokens to generate for each response.
 max_response_length = 100
@@ -153,12 +160,6 @@ enable_shell = false
     "shared_mlp.output_linear",
     "moe.experts.*.output_linear",
 ]
-
-# Dataset of prompts to use for automatically determining the optimal batch size.
-[batch_size_test_prompts]
-dataset = "mlabonne/harmless_alpaca"
-split = "train[:256]"
-column = "text"
 
 # Dataset of prompts to use for automatically determining the response prefix.
 [[response_prefix_test_prompts]]

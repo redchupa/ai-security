@@ -114,11 +114,16 @@ file and use your own prompts. Heretic loads the configuration from
 > See the [migration guide](/docs/migration_v1_to_v2.md) for what you need to change
 > in order to make your old configurations work.
 
-At the start of a program run, Heretic benchmarks the system to determine
-the optimal batch size to make the most of the available hardware.
-On an RTX 3090, with the default configuration, processing
+Heretic processes prompts in large batches to make the most of the available
+hardware, and halves the batch size automatically whenever the GPU runs out of
+memory. On an RTX 3090, with the default configuration, processing
 [Qwen3-4B-Instruct-2507](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507)
 takes about 30-40 minutes.
+
+On Windows, the NVIDIA driver can let GPU memory overflow into system memory
+instead of reporting that it ran out, which makes processing much slower.
+To prevent that, set "CUDA - Sysmem Fallback Policy" to "Prefer No Sysmem Fallback"
+under "Manage 3D settings" in the NVIDIA Control Panel, or set `batch_size` explicitly.
 
 After Heretic has finished processing a model, you are given the choice to
 save the model, upload it to Hugging Face, chat with it to test how well it works,

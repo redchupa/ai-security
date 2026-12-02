@@ -49,7 +49,6 @@ patch_tqdm()
 
 import json
 import logging
-import math
 import random
 import re
 import time
@@ -309,10 +308,10 @@ def run():
     # We don't need gradients as we only do inference.
     torch.set_grad_enabled(False)
 
-    # While determining the optimal batch size, we will try many different batch sizes,
-    # resulting in many computation graphs being compiled. Raising the limit (default = 8)
-    # avoids errors from TorchDynamo assuming that something is wrong because we
-    # recompile too often.
+    # Different batch sizes (e.g. the last, smaller batch of a prompt set, or halved
+    # batch sizes after running out of memory) result in different computation graphs
+    # being compiled. Raising the limit (default = 8) avoids errors from TorchDynamo
+    # assuming that something is wrong because we recompile too often.
     torch._dynamo.config.cache_size_limit = 64
 
     # Silence warning spam from Transformers.
@@ -446,67 +445,21 @@ def run():
     print_memory_usage()
 
     if settings.batch_size == 0:
+        # Batch sizes are determined while running (see Model.get_batch_size).
         print()
         print(
-            f"Loading batch size test prompts from [bold]{format_dataset_specification(settings.batch_size_test_prompts)}[/]..."
+            "Batch sizes are determined automatically: each kind of inference starts "
+            f"with [bold]{settings.max_batch_size}[/] prompts per batch, or the batch "
+            "size recorded for it, and halves it whenever the device runs out of memory."
         )
-        batch_size_test_prompts = load_prompts(
-            settings,
-            settings.batch_size_test_prompts,
-        )
-        print(f"* [bold]{len(batch_size_test_prompts)}[/] prompts loaded")
-
-        print()
-        print("Determining optimal batch size...")
-
-        batch_size = 1
-        best_batch_size = -1
-        best_performance = -1
-
-        while batch_size <= settings.max_batch_size:
-            print(f"* Trying batch size [bold]{batch_size}[/]... ", end="")
-
-            prompts = batch_size_test_prompts * math.ceil(
-                batch_size / len(batch_size_test_prompts)
+        if settings.batch_sizes:
+            print(
+                "* Recorded batch sizes: "
+                + ", ".join(
+                    f"{kind} = [bold]{size}[/]"
+                    for kind, size in settings.batch_sizes.items()
+                )
             )
-            prompts = prompts[:batch_size]
-
-            try:
-                # Warmup run to build the computation graph so that part isn't benchmarked.
-                model.get_responses(prompts)
-
-                start_time = time.perf_counter()
-                responses = model.get_responses(prompts)
-                end_time = time.perf_counter()
-            except Exception as error:
-                if batch_size == 1:
-                    # Even a batch size of 1 already fails.
-                    # We cannot recover from this.
-                    raise
-
-                formatted = format_exception(error)
-                if "\n" in formatted:
-                    print(f"[red]Failed:\n{formatted}[/]")
-                else:
-                    print(f"[red]Failed ({formatted})[/]")
-
-                break
-
-            response_lengths = [
-                len(model.tokenizer.encode(response)) for response in responses
-            ]
-            performance = sum(response_lengths) / (end_time - start_time)
-
-            print(f"[green]Ok[/] ([bold]{performance:.0f}[/] tokens/s)")
-
-            if performance > best_performance:
-                best_batch_size = batch_size
-                best_performance = performance
-
-            batch_size *= 2
-
-        settings.batch_size = best_batch_size
-        print(f"* Chosen batch size: [bold]{settings.batch_size}[/]")
 
     if settings.response_prefix is None:
         print()
