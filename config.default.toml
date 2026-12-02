@@ -148,6 +148,7 @@ enable_shell = false
     "self_attn.o_b_proj",
     "conv.out_proj",
     "self_attn.out_proj",
+    "mixer.o_proj",
 ]
 "mlp.down_proj" = [
     "mlp.down_proj",
@@ -159,6 +160,8 @@ enable_shell = false
     "feed_forward.experts.*.w2",
     "shared_mlp.output_linear",
     "moe.experts.*.output_linear",
+    "mixer.down_proj",
+    "mixer.shared_experts.down_proj",
 ]
 
 # Dataset of prompts to use for automatically determining the response prefix.
