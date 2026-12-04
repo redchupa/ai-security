@@ -4,54 +4,140 @@
 from pathlib import Path
 
 import huggingface_hub
+from huggingface_hub.utils import TensorInfo
 from rich.markup import escape
 
-from .utils import print
+from .utils import format_exception, print
+
+# The kinds of differences found by compare_tensors, in the order in which they are
+# printed, with their descriptions.
+DIFFERENCE_KINDS = {
+    "missing": "missing",
+    "added": "added",
+    "shape": "with another shape",
+    "dtype": "with another dtype",
+}
 
 
-def tensor_shapes(
-    location: str, revision: str | None = None, token: str | None = None
-) -> dict[str, tuple[int, ...]]:
-    try:
-        if token is not None:
-            metadata = huggingface_hub.get_safetensors_metadata(location, token=token)
-        else:
-            snapshot = location
-            if not Path(location).is_dir():
-                snapshot = huggingface_hub.snapshot_download(
-                    location, revision=revision, local_files_only=True
-                )
-            metadata = huggingface_hub.get_local_safetensors_metadata(snapshot)
-    except Exception as error:
-        print(f"* Could not read {location}: {error}", markup=False)
-        return {}
+def get_tensors(
+    model: str,
+    revision: str | None = None,
+    token: str | None = None,
+) -> dict[str, TensorInfo]:
+    """
+    Returns the dtype and shape of each tensor in the safetensors files of a model,
+    by tensor name. Only the headers of the files are read, not the tensors.
+
+    The model is a local directory or a Hugging Face repository. A repository is
+    read from the Hub if a token is given, and from the local cache otherwise
+    (where Transformers stores the files of the models it loads).
+    """
+
+    if token is not None:
+        metadata = huggingface_hub.get_safetensors_metadata(
+            model,
+            revision=revision,
+            token=token,
+        )
+    else:
+        if not Path(model).is_dir():
+            model = huggingface_hub.snapshot_download(
+                model,
+                revision=revision,
+                local_files_only=True,
+            )
+        metadata = huggingface_hub.get_local_safetensors_metadata(model)
+
     return {
-        name: tuple(info.shape)
+        name: info
         for file in metadata.files_metadata.values()
         for name, info in file.tensors.items()
     }
 
 
+def compare_tensors(
+    source: dict[str, TensorInfo],
+    saved: dict[str, TensorInfo],
+) -> dict[str, list[str]]:
+    """
+    Compares the tensors of a saved model with those of its source checkpoint,
+    and returns the sorted names of the tensors that differ, by kind of difference
+    (see DIFFERENCE_KINDS): "missing" from the saved model, "added" to it, or saved
+    with another shape, or with the same shape but another dtype. Kinds without
+    differences are left out, so the result is empty if the tensors match.
+    """
+
+    differences: dict[str, list[str]] = {}
+
+    for name in sorted(source.keys() | saved.keys()):
+        if name not in saved:
+            kind = "missing"
+        elif name not in source:
+            kind = "added"
+        elif saved[name].shape != source[name].shape:
+            kind = "shape"
+        elif saved[name].dtype != source[name].dtype:
+            kind = "dtype"
+        else:
+            continue
+
+        differences.setdefault(kind, []).append(name)
+
+    return differences
+
+
 def check_tensors(
-    source: dict[str, tuple[int, ...]], location: str, token: str | None = None
-) -> None:
-    if not source:
-        return
-    written = tensor_shapes(location, token=token)
-    if not written:
-        return
-    names = sorted(set(source) | set(written))
-    differences = [
-        f"{name}: {source.get(name, 'absent')} -> {written.get(name, 'absent')}"
-        for name in names
-        if source.get(name) != written.get(name)
-    ]
+    source_model: str,
+    source_revision: str | None,
+    saved_model: str,
+    token: str | None = None,
+) -> dict[str, list[str]] | None:
+    """
+    Compares the tensors of a saved or uploaded model with those of the source
+    checkpoint, and prints the result. The model is read as described for
+    get_tensors, so an uploaded model is read from the Hub if a token is given.
+    Returns the differences (see compare_tensors), or None if the tensors of
+    either model couldn't be read.
+    """
+
+    try:
+        source = get_tensors(source_model, source_revision)
+        saved = get_tensors(saved_model, token=token)
+    except Exception as error:
+        print(
+            "* [yellow]Could not compare the tensors with those of the source "
+            f"checkpoint: {escape(format_exception(error))}[/]"
+        )
+        return None
+
+    differences = compare_tensors(source, saved)
+
     if not differences:
-        print("* Model matches the source checkpoint")
-        return
+        print(
+            f"* All [bold]{len(source)}[/] tensors have the same names, dtypes "
+            "and shapes as in the source checkpoint"
+        )
+        return differences
+
     print(
-        f"[yellow]* Model differs from the source checkpoint at [bold]"
-        f"{len(differences)}[/] of {len(names)} names (source -> saved):[/]"
+        "* [yellow]Differences from the "
+        f"[bold]{len(source)}[/] tensors of the source checkpoint:[/]"
     )
-    for difference in differences[:10]:
-        print(f"[yellow]    {escape(difference)}[/]")
+
+    for kind, description in DIFFERENCE_KINDS.items():
+        names = differences.get(kind)
+        if not names:
+            continue
+
+        name = names[0]
+        example = name
+        if kind == "shape":
+            example += f": {source[name].shape} -> {saved[name].shape}"
+        elif kind == "dtype":
+            example += f": {source[name].dtype} -> {saved[name].dtype}"
+        if len(names) > 1:
+            example = f"such as {example}"
+
+        print(f"  * [yellow][bold]{len(names)}[/] {description} ({escape(example)})[/]")
+
+    return differences

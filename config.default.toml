@@ -128,8 +128,13 @@ modified_model_type = "decensored"
 # Maximum size for individual safetensors files generated when exporting a model.
 max_shard_size = "5GB"
 
-# Whether to check that this environment can save the model faithfully (throwaway save).
-preflight_check = true
+# Whether to check that the model can be saved faithfully before optimizing it,
+# by saving an unmodified copy to a temporary directory in the current directory,
+# and comparing its tensors with those of the source checkpoint.
+# This takes as much time and disk space as saving the model.
+# Merged models are always compared with it after saving or uploading them.
+# Not done for quantized models, or if export_strategy is "adapter".
+preflight_check = false
 
 # Tags to add to the model card when saving or uploading the model.
 upload_tags = [
