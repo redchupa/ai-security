@@ -288,11 +288,12 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(report["created"], "2026-12-04T10:20:30+00:00")
 
     def test_relative_change(self) -> None:
-        self.assertAlmostEqual(get_relative_change(0.25, 0.5), -0.5)
-        self.assertAlmostEqual(get_relative_change(0.75, 0.5), 0.5)
+        # These values are exact in binary floating point.
+        self.assertEqual(get_relative_change(0.25, 0.5), -0.5)
+        self.assertEqual(get_relative_change(0.75, 0.5), 0.5)
         self.assertEqual(get_relative_change(0.5, 0.5), 0.0)
         # The sign shows the direction of the change, also for negative baselines.
-        self.assertAlmostEqual(get_relative_change(-1.0, -2.0), 0.5)
+        self.assertEqual(get_relative_change(-1.0, -2.0), 0.5)
         self.assertIsNone(get_relative_change(0.5, 0.0))
 
     def test_markdown_summary(self) -> None:
