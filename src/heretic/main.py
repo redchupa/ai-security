@@ -52,6 +52,7 @@ import warnings
 from importlib.metadata import version
 from os.path import commonprefix
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, cast
 
 import huggingface_hub
@@ -441,6 +442,35 @@ def run():
 
     print()
     print_memory_usage()
+
+    if (
+        settings.preflight_check
+        # Runs that evaluate another model, or export only the LoRA adapter,
+        # don't save the model's tensors.
+        and settings.evaluate_model is None
+        and settings.export_strategy != ExportStrategy.ADAPTER
+    ):
+        print()
+        print("Saving a temporary copy of the model to check that it can be saved...")
+        if settings.quantization != QuantizationMethod.NONE:
+            # The merged model is saved without quantization, after loading
+            # the model again (see Model.get_merged_model).
+            print("* [yellow]Skipped, because the model is quantized[/]")
+        else:
+            try:
+                # In the current directory rather than the system's temporary
+                # directory, which can be too small for the model.
+                with TemporaryDirectory(
+                    dir=".",
+                    prefix="heretic-preflight-",
+                ) as directory:
+                    model.model.save_pretrained(
+                        directory,
+                        max_shard_size=settings.max_shard_size,
+                    )
+                    check_tensors(settings.model, settings.model_commit, directory)
+            except Exception as error:
+                print(f"* [red]Saving failed: {escape(format_exception(error))}[/]")
 
     if settings.batch_size == 0:
         # Batch sizes are determined while running (see Model.get_batch_size).
@@ -1155,7 +1185,11 @@ def run():
                                 model.tokenizer.save_pretrained(save_directory)
                                 if model.processor is not None:
                                     model.processor.save_pretrained(save_directory)
-                                check_tensors(model.source_shapes, save_directory)
+                                check_tensors(
+                                    settings.model,
+                                    settings.model_commit,
+                                    save_directory,
+                                )
 
                             # The same card that an upload would get, so that a model
                             # uploaded manually later doesn't lack it. For adapters, it
@@ -1239,6 +1273,9 @@ def run():
                             )
                             if not repo_id:
                                 continue
+                            # A name without a namespace is created in the user's
+                            # namespace, but reading the uploaded files back (see
+                            # check_tensors) needs the full name of the repository.
                             if "/" not in repo_id:
                                 repo_id = f"{user['name']}/{repo_id}"
 
@@ -1356,7 +1393,14 @@ def run():
                                         private=private,
                                         token=token,
                                     )
-                                check_tensors(model.source_shapes, repo_id, token=token)
+                                # The files are read back from the Hub, so that the
+                                # check covers what was actually uploaded.
+                                check_tensors(
+                                    settings.model,
+                                    settings.model_commit,
+                                    repo_id,
+                                    token=token,
+                                )
 
                             card = create_model_card(
                                 settings,

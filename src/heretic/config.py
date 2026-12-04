@@ -656,11 +656,16 @@ class Settings(BaseSettings):
     )
 
     preflight_check: bool = Field(
-        default=True,
+        default=False,
         description=(
-            "Whether to check that this environment can save the model faithfully, "
-            "by writing a throwaway save before optimization."
+            "Whether to check that the model can be saved faithfully before optimizing it, "
+            "by saving an unmodified copy to a temporary directory in the current directory, "
+            "and comparing its tensors with those of the source checkpoint. "
+            "This takes as much time and disk space as saving the model. "
+            "Merged models are always compared with it after saving or uploading them. "
+            'Not done for quantized models, or if export_strategy is "adapter".'
         ),
+        # Like print_debug_information, this is a property of the invocation.
         exclude=True,
     )
 
