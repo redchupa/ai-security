@@ -97,6 +97,7 @@ from .logger import (
 from .model import Model, get_model_class, is_gguf_model
 from .modifier import load_and_init_modifiers
 from .plugin import Context, is_builtin_plugin
+from .report import build_report, write_report
 from .reproduce import (
     check_environment,
     collect_reproducibles,
@@ -884,6 +885,30 @@ def run():
 
             print()
             print("[bold green]Optimization finished![/]")
+
+            if settings.report_dir:
+                # The report is a by-product, so failing to save it
+                # must not end the session.
+                try:
+                    json_path, markdown_path = write_report(
+                        build_report(
+                            settings,
+                            modifier_name,
+                            evaluator.baseline_scores,
+                            sorted_trials,
+                            len(completed_trials),
+                        ),
+                        settings.report_dir,
+                        # Named like the checkpoint file of the study.
+                        Path(study_checkpoint_file).stem,
+                    )
+                    print(
+                        f"Report saved to [bold]{markdown_path}[/] and [bold]{json_path}[/]."
+                    )
+                except Exception as error:
+                    print(
+                        f"[yellow]Could not save the report: {escape(format_exception(error))}[/]"
+                    )
 
             if settings.trial_index is None:
                 print()
