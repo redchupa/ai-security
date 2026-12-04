@@ -634,11 +634,14 @@ def generate_reproduce_readme(
 > Reproducibility *cannot* be guaranteed in this environment.
 """
         else:
-            origin_warning = """
+            # get_heretic_version_info records the URL of an archive or wheel.
+            url = version_info.metadata.get("url")
+            source = f"an archive: {url}" if url else "an unknown non-standard source."
+            origin_warning = f"""
 > [!WARNING]
 > **Non-standard installation**
 >
-> This system installed Heretic from an unknown non-standard source.
+> This system installed Heretic from {source}
 >
 > Reproducibility *cannot* be guaranteed in this environment.
 """

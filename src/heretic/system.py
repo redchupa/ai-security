@@ -12,6 +12,7 @@ import sys
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 import cpuinfo
 import torch
@@ -198,7 +199,7 @@ class HereticVersionInfo:
 
 
 def get_heretic_version_info() -> HereticVersionInfo:
-    """Detects version and installation source (PyPI, Git, Local) of heretic-llm."""
+    """Detects version and installation source (PyPI, Git, Local, Archive) of heretic-llm."""
 
     package_name = "heretic-llm"
     origin_metadata: dict[str, Any] = {"type": "unknown"}
@@ -262,6 +263,34 @@ def get_heretic_version_info() -> HereticVersionInfo:
         return HereticVersionInfo(
             version=base_version,
             origin="Local",
+            is_standard_pypi=False,
+            metadata=origin_metadata,
+        )
+
+    # Check for a source archive or wheel downloaded from a URL,
+    # such as the "Source code" archive of a GitHub release.
+    if "url" in data and "archive_info" in data:
+        # The URL is published with reproduce.json, and its query string
+        # can contain access tokens (pip only removes "user:password@"),
+        # so only the host and path are recorded.
+        parts = urlsplit(data["url"])
+        url = urlunsplit(
+            (parts.scheme, parts.netloc.rpartition("@")[2], parts.path, "", "")
+        )
+
+        # The type stays "unknown": a new value would change the format of
+        # reproduce.json for its readers. Like other unknown sources, the
+        # installation never matches another one, as what a URL serves can change.
+        origin_metadata.update(
+            {
+                "url": url,
+                "archive_info": data["archive_info"],
+            }
+        )
+
+        return HereticVersionInfo(
+            version=base_version,
+            origin=f"Archive ({url})",
             is_standard_pypi=False,
             metadata=origin_metadata,
         )

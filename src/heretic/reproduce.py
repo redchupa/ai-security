@@ -176,22 +176,21 @@ def format_version_information(version_information: dict[str, Any]) -> str:
     version = version_information["version"]
     metadata = version_information["metadata"]
 
-    if "type" in metadata:
-        match metadata["type"]:
-            case "pypi":
-                return version
-            case "git":
-                return f"{version}-git+{metadata['url']}@{metadata['commit_hash']}"
-            case "local":
-                # Append a random number to ensure that two local installations
-                # are always considered to be different versions.
-                return f"{version}-local-{random.randint(2**16, 2**17)}"
-            case _:
-                raise ValueError(
-                    f"unknown metadata.type value in version information: {metadata['type']}"
-                )
-    else:
-        return f"{version}-unknown-{random.randint(2**16, 2**17)}"
+    match metadata.get("type"):
+        case "pypi":
+            return version
+        case "git":
+            return f"{version}-git+{metadata['url']}@{metadata['commit_hash']}"
+        case "local":
+            # Append a random number to ensure that two local installations
+            # are always considered to be different versions.
+            return f"{version}-local-{random.randint(2**16, 2**17)}"
+        case _:
+            # The type is "unknown" (for example, for an archive or a wheel
+            # installed from a URL), missing, or one that a newer version
+            # of Heretic wrote. Such installations can't be identified,
+            # so like local ones, they never match another installation.
+            return f"{version}-unknown-{random.randint(2**16, 2**17)}"
 
 
 def check_environment(
