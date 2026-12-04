@@ -255,6 +255,44 @@ report_dir = "results"  # or "" to save no report
 ```
 
 
+## Checking that the model is saved faithfully
+
+Heretic only changes the values of the model's tensors, so a merged model that it
+saves or uploads should have the same tensors as the checkpoint it was loaded from,
+with the same names, dtypes and shapes. After saving or uploading a merged model,
+Heretic compares the two, reading only the headers of their safetensors files, and
+prints what differs, for example:
+
+```text
+* Differences from the 2034 tensors of the source checkpoint:
+  * 401 missing (such as mtp.fc.weight)
+  * 6 with another dtype (such as model.language_model.layers.0.linear_attn.A_log: F32 -> BF16)
+```
+
+A difference doesn't stop the save, but it means that the saved model is not just
+the source checkpoint with modified values. Common causes are layers that
+Transformers doesn't load, such as the multi-token prediction (MTP) layers of
+Qwen3.5 and Qwen3-Next, tensors that the checkpoint stores in another dtype than the
+rest of the model, and a language model head that is tied to the embeddings and
+therefore saved only once. The source checkpoint is read from its directory or from
+the Hugging Face cache. If it has no safetensors files, Heretic says that it could
+not compare the tensors.
+
+Some models can't be saved at all after loading them, because Transformers fails to
+convert their weights back to the format of the checkpoint. To find out before a
+long optimization run rather than at its end:
+
+```toml
+preflight_check = true
+```
+
+Heretic then saves an unmodified copy of the model to a temporary directory in the
+current directory right after loading it, compares its tensors as above, and deletes
+it. This takes as much time and disk space as saving the model. It is skipped for
+quantized models, which are loaded again in full precision to be saved, and when
+only the LoRA adapter is exported (`export_strategy = "adapter"`).
+
+
 ## Running without questions
 
 Heretic asks questions at several points: what to do with the checkpoint of an
