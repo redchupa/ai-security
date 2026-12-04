@@ -114,6 +114,14 @@ n_startup_trials = 30
 # Directory to save and load study progress to/from.
 study_checkpoint_dir = "checkpoints"
 
+# Directory to save the report of the optimization results to, as a JSON file
+# and a Markdown summary named after the model: the scores of the original model
+# and of the Pareto optimal trials, with their changes from the original model.
+# The report is saved whenever the optimization finishes or is interrupted,
+# including after additional trials. An empty string disables the report.
+# See docs/report.md for the contents of the files.
+report_dir = "reports"
+
 # Adjective describing the type of model produced by the configuration.
 modified_model_type = "decensored"
 

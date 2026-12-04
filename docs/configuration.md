@@ -242,6 +242,19 @@ Logging doesn't change the run, and logger settings are not stored in checkpoint
 in the reproducibility information that can be uploaded with a model.
 
 
+## Saving a report of the results
+
+Whenever Heretic shows the trials it found, it saves a report of them to the `reports`
+directory: a JSON file with the scores of the original model and of the Pareto optimal
+trials, and a Markdown summary. [Reports of optimization results](/docs/report.md)
+describes the files and how to compare them. To save them to another directory, or not
+at all:
+
+```toml
+report_dir = "results"  # or "" to save no report
+```
+
+
 ## Running without questions
 
 Heretic asks questions at several points: what to do with the checkpoint of an

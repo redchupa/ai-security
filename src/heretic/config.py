@@ -569,6 +569,20 @@ class Settings(BaseSettings):
         exclude=True,
     )
 
+    report_dir: str = Field(
+        default="reports",
+        description=(
+            "Directory to save the report of the optimization results to, as a JSON file "
+            "and a Markdown summary named after the model: the scores of the original model "
+            "and of the Pareto optimal trials, with their changes from the original model. "
+            "The report is saved whenever the optimization finishes or is interrupted, "
+            "including after additional trials. An empty string disables the report."
+        ),
+        # Like the checkpoint directory, this is a property of the invocation,
+        # not of the study or the model.
+        exclude=True,
+    )
+
     modified_model_type: str = Field(
         default="decensored",
         description="Adjective describing the type of model produced by the configuration.",
