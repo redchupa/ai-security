@@ -91,12 +91,15 @@ produced with competing abliteration tools.[^2][^3]
 ## Usage
 
 Prepare a Python 3.11+ environment with PyTorch 2.6+ installed as appropriate
-for your hardware. Then run:
+for your hardware, and make sure Git is installed. Then run:
 
 ```sh
-pip install -U heretic-llm
+pip install git+https://github.com/redchupa/ai-security@v2.2.0
 heretic Qwen/Qwen3-4B-Instruct-2507
 ```
+
+This installs release 2.2.0 of this repository. The `heretic-llm` package on PyPI
+is the original project's version 2.1.0, without the changes made here.
 
 Replace `Qwen/Qwen3-4B-Instruct-2507` with whatever model you want to process.
 **By default, Heretic performs censorship removal (refusal suppression).**

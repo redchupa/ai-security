@@ -59,8 +59,8 @@
 
 릴리스:
 
-- [ ] v2.2.0 릴리스 — 결정 1에 따라 PyPI 없이 GitHub 릴리스만 낸다. 버전을 `2.2.0`으로 올리고, README 설치
-      안내(지금은 원작자의 2.1.0을 설치하는 `pip install -U heretic-llm`)를 이 저장소의 태그를 설치하는
+- [x] v2.2.0 릴리스 — 결정 1에 따라 PyPI 없이 GitHub 릴리스만 낸다. 버전을 `2.2.0`으로 올리고, README 설치
+      안내(원작자의 2.1.0을 설치하던 `pip install -U heretic-llm`)를 이 저장소의 태그를 설치하는
       `pip install git+https://github.com/redchupa/ai-security@v2.2.0`으로 바꾸고, 원본 v2.1.0 이후 변경 내역을
       정리한다. 태그와 GitHub 릴리스는 병합 뒤 관리자 확인을 받고 만든다
 
