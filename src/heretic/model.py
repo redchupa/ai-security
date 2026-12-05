@@ -23,6 +23,7 @@ from transformers import (
     AutoTokenizer,
     BatchEncoding,
     BitsAndBytesConfig,
+    FineGrainedFP8Config,
     PretrainedConfig,
     PreTrainedModel,
     PreTrainedTokenizerBase,
@@ -71,6 +72,61 @@ def is_gguf_model(model: str, revision: str | None = None) -> bool:
     return "config.json" not in files and any(
         file.lower().endswith(".gguf") for file in files
     )
+
+
+def get_fp8_quantization_config(
+    model: str, revision: str | None = None
+) -> dict[str, Any] | None:
+    """
+    The quantization configuration of a model whose weights are stored in FP8,
+    or None if they aren't.
+    """
+    config, _ = PretrainedConfig.get_config_dict(model, revision=revision)
+    quantization_config = config.get("quantization_config")
+
+    if (
+        isinstance(quantization_config, dict)
+        and quantization_config.get("quant_method") == "fp8"
+    ):
+        return quantization_config
+    else:
+        return None
+
+
+# The names that Transformers expects for the scales of FP8 weights and their inputs,
+# by the names that checkpoints with one scale per weight matrix use
+# (e.g. tencent/Hy3-FP8). Input scales aren't used once the weights are dequantized,
+# and are only renamed so that Transformers discards them without reporting them.
+# Those of MoE experts keep their names, because Transformers would rename them
+# after weights that its merged experts don't have, and report those as unexpected.
+PER_TENSOR_FP8_SCALE_NAMES = {
+    r"^(.+)\.weight_scale$": r"\1.weight_scale_inv",
+    r"^(?!.*\.experts\.)(.+)\.input_scale$": r"\1.activation_scale",
+}
+
+
+def get_fp8_loading_kwargs(quantization_config: dict[str, Any]) -> dict[str, Any]:
+    """
+    Arguments for from_pretrained() that load a model whose weights are stored
+    in FP8, given its quantization configuration, with the weights converted
+    to the dtype the model is loaded with.
+
+    Heretic reads and changes the weights themselves, which FP8 weights
+    don't allow: their values only make sense together with their scales.
+    """
+    kwargs: dict[str, Any] = {
+        "quantization_config": FineGrainedFP8Config.from_dict(
+            {**quantization_config, "dequantize": True}
+        ),
+    }
+
+    # Transformers only knows the names that checkpoints with one scale per block
+    # of the weight matrix use. Without renaming the scales of checkpoints with
+    # one scale per weight matrix, their weights would be loaded unscaled.
+    if quantization_config.get("weight_block_size") is None:
+        kwargs["key_mapping"] = PER_TENSOR_FP8_SCALE_NAMES
+
+    return kwargs
 
 
 def runs_remote_code(model: PreTrainedModel) -> bool:
@@ -300,6 +356,8 @@ class Model:
     dtype: torch.dtype
     # Whether the model's chat template accepts a system role (see __init__).
     supports_system_role: bool
+    # Set for models whose weights are stored in FP8, None for others.
+    fp8_quantization_config: dict[str, Any] | None
 
     def __init__(self, settings: Settings):
         self.settings = settings
@@ -355,6 +413,8 @@ class Model:
         )
 
         self.trusted_models = set()
+
+        self._read_fp8_quantization_config()
 
         self._load_model_with_dtype_fallback()
 
@@ -528,14 +588,6 @@ class Model:
             print(f"* Trying dtype [bold]{dtype}[/]...")
 
             try:
-                quantization_config = self._get_quantization_config(dtype)
-
-                extra_kwargs = {}
-                # Only include quantization_config if it's not None
-                # (some models like gpt-oss have issues with explicit None).
-                if quantization_config is not None:
-                    extra_kwargs["quantization_config"] = quantization_config
-
                 self.model = get_model_class(self.settings.model).from_pretrained(
                     self.settings.model,
                     dtype=dtype,
@@ -545,8 +597,9 @@ class Model:
                     if self.settings.model in self.trusted_models
                     else None,
                     **self.revision_kwargs,
-                    **extra_kwargs,
+                    **self._get_loading_kwargs(dtype),
                 )
+                self._prepare_loaded_model()
 
                 self.dtype = self.model.dtype
 
@@ -598,6 +651,11 @@ class Model:
 
             if self.settings.quantization == QuantizationMethod.BNB_4BIT:
                 print("* Quantized to 4-bit precision")
+            elif self.fp8_quantization_config is not None:
+                print(
+                    "* FP8 weights converted to "
+                    f"[bold]{str(self.dtype).split('.')[-1]}[/]"
+                )
 
             break
 
@@ -629,6 +687,53 @@ class Model:
                 bnb_4bit_use_double_quant=True,
             )
         return None
+
+    def _read_fp8_quantization_config(self) -> None:
+        """
+        Finds out whether the weights of the model to be loaded are stored in FP8.
+        That model isn't always the one that was loaded before (see evaluate_model).
+        """
+        self.fp8_quantization_config = get_fp8_quantization_config(
+            self.settings.model, self.revision_kwargs.get("revision")
+        )
+
+        if (
+            self.fp8_quantization_config is not None
+            and self.settings.quantization == QuantizationMethod.BNB_4BIT
+        ):
+            raise Exception(
+                f"The weights of {self.settings.model} are stored in FP8, "
+                "and Transformers can't quantize them to 4 bits. Use an unquantized "
+                'version of the model for 4-bit quantization, or set quantization = "none".'
+            )
+
+    def _get_loading_kwargs(self, dtype: str) -> dict[str, Any]:
+        """
+        Arguments for from_pretrained() that depend on how the weights are,
+        or are to be, quantized.
+        """
+        if self.fp8_quantization_config is not None:
+            return get_fp8_loading_kwargs(self.fp8_quantization_config)
+
+        quantization_config = self._get_quantization_config(dtype)
+
+        # Only include quantization_config if it's not None
+        # (some models like gpt-oss have issues with explicit None).
+        if quantization_config is None:
+            return {}
+        else:
+            return {"quantization_config": quantization_config}
+
+    def _prepare_loaded_model(self) -> None:
+        if self.fp8_quantization_config is not None:
+            # Transformers keeps the conversions it applied to the checkpoint's
+            # weights while loading them, to reverse them when saving the model.
+            # Reversing the dequantization of FP8 weights fails for MoE models,
+            # and stores other models' weights in FP8 again, but without the
+            # quantization configuration needed to load them. Without the kept
+            # conversions, the model is saved like one that wasn't loaded from
+            # a checkpoint, as an unquantized model.
+            cast(Any, self.model)._weight_conversions = None
 
     def get_merged_model(self) -> PreTrainedModel:
         # Guard against calling this method at the wrong time.
@@ -709,19 +814,12 @@ class Model:
             self._zero_lora_weights()
             return True
 
+        self._read_fp8_quantization_config()
+
         # Purge existing model object from memory to make space.
         self.model = None
         self.original_weights = {}
         empty_cache()
-
-        quantization_config = self._get_quantization_config(
-            str(self.dtype).split(".")[-1]
-        )
-
-        # Build kwargs, only include quantization_config if it's not None.
-        extra_kwargs = {}
-        if quantization_config is not None:
-            extra_kwargs["quantization_config"] = quantization_config
 
         self.model = get_model_class(self.settings.model).from_pretrained(
             self.settings.model,
@@ -732,8 +830,9 @@ class Model:
             if self.settings.model in self.trusted_models
             else None,
             **self.revision_kwargs,
-            **extra_kwargs,
+            **self._get_loading_kwargs(str(self.dtype).split(".")[-1]),
         )
+        self._prepare_loaded_model()
 
         check_model_resident(self.model)
 

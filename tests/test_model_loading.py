@@ -1,15 +1,21 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2025-2026  Philipp Emanuel Weidmann <pew@worldwidemann.com> + contributors
 
+import json
+import re
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import Mock, patch
 
 import torch
+from safetensors.torch import load_file, save_file
+from transformers import AutoModelForCausalLM, HYV3Config, HYV3ForCausalLM
 
 from heretic.config import QuantizationMethod
-from heretic.model import Model
+from heretic.model import Model, get_fp8_loading_kwargs
 
 
 def make_model_for_loading_test(dtypes: list[str]) -> Model:
@@ -27,6 +33,7 @@ def make_model_for_loading_test(dtypes: list[str]) -> Model:
     model.max_memory = None
     model.revision_kwargs = {}
     model.trusted_models = set()
+    model.fp8_quantization_config = None
     model.model = None
     model._get_quantization_config = Mock(return_value=None)
     model.generate = Mock()
@@ -196,6 +203,199 @@ class RemoteCodeTests(unittest.TestCase):
         self.assertTrue(
             model_class.from_pretrained.call_args.kwargs["trust_remote_code"]
         )
+
+
+FP8 = torch.float8_e4m3fn
+
+# The weights that tencent/Hy3-FP8 stores in FP8, each with one scale.
+HY3_FP8_WEIGHT = re.compile(
+    r"model\.layers\.\d+\.(self_attn\.[qkvo]_proj"
+    r"|mlp\.(shared_mlp\.|experts\.\d+\.)?(gate|up|down)_proj)\.weight"
+)
+
+
+def save_hy3_fp8_checkpoints(directory: Path) -> tuple[Path, Path]:
+    """
+    Saves a small random Hy3 model in the FP8 format of tencent/Hy3-FP8,
+    and the exact dequantization of its FP8 weights in the format of tencent/Hy3.
+    """
+    torch.manual_seed(0)
+    config = HYV3Config(
+        vocab_size=64,
+        hidden_size=16,
+        intermediate_size=32,
+        moe_intermediate_size=32,
+        num_hidden_layers=2,
+        num_attention_heads=2,
+        num_key_value_heads=1,
+        head_dim=8,
+        num_experts=4,
+        num_experts_per_tok=2,
+        max_position_embeddings=64,
+    )
+    cast(Any, HYV3ForCausalLM(config)).to(torch.bfloat16).save_pretrained(
+        directory / "bf16"
+    )
+    tensors = load_file(directory / "bf16" / "model.safetensors")
+
+    fp8_tensors = {}
+    dequantized_tensors = {}
+    for key, tensor in tensors.items():
+        if not HY3_FP8_WEIGHT.fullmatch(key):
+            fp8_tensors[key] = tensor
+            dequantized_tensors[key] = tensor
+            continue
+
+        module = key.removesuffix(".weight")
+        fp8_max = torch.finfo(FP8).max
+        # The scale is a multiplier, stored in BF16 without dimensions.
+        scale = (tensor.float().abs().amax() / fp8_max).to(torch.bfloat16)
+        weight = (tensor.float() / scale.float()).clamp(-fp8_max, fp8_max).to(FP8)
+        fp8_tensors[key] = weight
+        fp8_tensors[f"{module}.weight_scale"] = scale
+        fp8_tensors[f"{module}.input_scale"] = torch.ones(1)
+        dequantized_tensors[key] = (weight.float() * scale.float()).to(torch.bfloat16)
+
+    config_dict = json.loads((directory / "bf16" / "config.json").read_text())
+
+    fp8_path = directory / "fp8"
+    fp8_path.mkdir()
+    save_file(fp8_tensors, fp8_path / "model.safetensors")
+    (fp8_path / "config.json").write_text(
+        json.dumps(
+            {
+                **config_dict,
+                "quantization_config": {
+                    "activation_scheme": "static",
+                    "ignored_layers": ["lm_head", "model.embed_tokens"],
+                    "quant_method": "fp8",
+                    "kv_cache_scheme": "static",
+                },
+            }
+        )
+    )
+
+    dequantized_path = directory / "dequantized"
+    dequantized_path.mkdir()
+    save_file(
+        dequantized_tensors,
+        dequantized_path / "model.safetensors",
+        metadata={"format": "pt"},
+    )
+    (dequantized_path / "config.json").write_text(json.dumps(config_dict))
+
+    return fp8_path, dequantized_path
+
+
+class FP8LoadingTests(unittest.TestCase):
+    def test_per_tensor_scales_are_renamed(self) -> None:
+        kwargs = get_fp8_loading_kwargs(
+            {
+                "activation_scheme": "static",
+                "ignored_layers": ["lm_head", "model.embed_tokens"],
+                "quant_method": "fp8",
+                "kv_cache_scheme": "static",
+            }
+        )
+
+        self.assertTrue(kwargs["quantization_config"].dequantize)
+        self.assertEqual(
+            kwargs["quantization_config"].modules_to_not_convert,
+            ["lm_head", "model.embed_tokens"],
+        )
+        self.assertIn("key_mapping", kwargs)
+
+    def test_block_scales_keep_their_names(self) -> None:
+        kwargs = get_fp8_loading_kwargs(
+            {
+                "activation_scheme": "dynamic",
+                "fmt": "e4m3",
+                "quant_method": "fp8",
+                "weight_block_size": [128, 128],
+            }
+        )
+
+        self.assertTrue(kwargs["quantization_config"].dequantize)
+        self.assertNotIn("key_mapping", kwargs)
+
+    def test_hy3_fp8_model_is_loaded_dequantized_and_saved_unquantized(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fp8_path, dequantized_path = save_hy3_fp8_checkpoints(Path(directory))
+
+            model = make_model_for_loading_test(["bfloat16"])
+            model.settings.model = str(fp8_path)
+            model._read_fp8_quantization_config()
+            model._load_model_with_dtype_fallback()
+
+            expected_model = AutoModelForCausalLM.from_pretrained(
+                dequantized_path, dtype=torch.bfloat16
+            )
+            parameters = dict(model.model.named_parameters())
+            expected_parameters = dict(expected_model.named_parameters())
+            self.assertEqual(parameters.keys(), expected_parameters.keys())
+            for name, parameter in parameters.items():
+                with self.subTest(parameter=name):
+                    self.assertTrue(torch.equal(parameter, expected_parameters[name]))
+
+            saved_path = Path(directory) / "saved"
+            model.model.save_pretrained(str(saved_path))
+
+            saved_tensors = load_file(saved_path / "model.safetensors")
+            expected_tensors = load_file(dequantized_path / "model.safetensors")
+            self.assertEqual(saved_tensors.keys(), expected_tensors.keys())
+            for key, tensor in saved_tensors.items():
+                with self.subTest(tensor=key):
+                    self.assertTrue(torch.equal(tensor, expected_tensors[key]))
+
+            saved_config = json.loads((saved_path / "config.json").read_text())
+            self.assertNotIn("quantization_config", saved_config)
+
+    def test_another_model_is_reloaded_with_its_own_quantization(self) -> None:
+        # With evaluate_model, reset_model() loads another model than the one
+        # loaded first, e.g. a model exported from an FP8 model.
+        with tempfile.TemporaryDirectory() as directory:
+            fp8_path, dequantized_path = save_hy3_fp8_checkpoints(Path(directory))
+            expected_model = AutoModelForCausalLM.from_pretrained(
+                dequantized_path, dtype=torch.bfloat16
+            )
+            expected_parameters = dict(expected_model.named_parameters())
+
+            for first_path, second_path in [
+                (fp8_path, dequantized_path),
+                (dequantized_path, fp8_path),
+            ]:
+                with self.subTest(first=first_path.name, second=second_path.name):
+                    model = make_model_for_loading_test(["bfloat16"])
+                    model.settings.model = str(first_path)
+                    model._read_fp8_quantization_config()
+                    model._load_model_with_dtype_fallback()
+
+                    model.settings.model = str(second_path)
+                    model.needs_reload = False
+                    model.reset_model()
+
+                    self.assertIsNone(
+                        getattr(model.model.config, "quantization_config", None)
+                    )
+                    parameters = dict(model.model.named_parameters())
+                    self.assertEqual(parameters.keys(), expected_parameters.keys())
+                    for name, parameter in parameters.items():
+                        self.assertTrue(
+                            torch.equal(parameter, expected_parameters[name]), name
+                        )
+
+    def test_refuses_4_bit_quantization_of_fp8_weights(self) -> None:
+        model = make_model_for_loading_test(["auto"])
+        model.settings.quantization = QuantizationMethod.BNB_4BIT
+
+        with patch(
+            "heretic.model.get_fp8_quantization_config",
+            return_value={"quant_method": "fp8"},
+        ):
+            with self.assertRaises(Exception) as raised:
+                model._read_fp8_quantization_config()
+
+        self.assertIn("test-model are stored in FP8", str(raised.exception))
 
 
 if __name__ == "__main__":
