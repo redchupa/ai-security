@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2025-2026  Philipp Emanuel Weidmann <pew@worldwidemann.com> + contributors
 
+from dataclasses import replace
 from pathlib import Path
 
 import huggingface_hub
 from huggingface_hub.utils import TensorInfo
 from rich.markup import escape
 
+from .model import get_fp8_quantization_config
 from .utils import format_exception, print
 
 # The kinds of differences found by compare_tensors, in the order in which they are
@@ -16,6 +18,17 @@ DIFFERENCE_KINDS = {
     "added": "added",
     "shape": "with another shape",
     "dtype": "with another dtype",
+}
+
+# The last parts of the names of the tensors that checkpoints store with FP8 weights:
+# the scales of the weights and of their inputs, under the names that Transformers
+# expects and those that checkpoints with one scale per weight matrix use instead
+# (see PER_TENSOR_FP8_SCALE_NAMES).
+FP8_SCALE_NAMES = {
+    "weight_scale_inv",
+    "activation_scale",
+    "weight_scale",
+    "input_scale",
 }
 
 
@@ -86,6 +99,29 @@ def compare_tensors(
     return differences
 
 
+def dequantize_tensors(
+    source: dict[str, TensorInfo],
+    saved: dict[str, TensorInfo],
+) -> dict[str, TensorInfo]:
+    """
+    Returns the tensors of a source checkpoint whose weights are stored in FP8,
+    as they are saved after loading the model from it. Loading dequantizes the
+    FP8 weights to the model's dtype (see get_fp8_loading_kwargs), so they are
+    saved in that dtype, which is taken from the saved model, and without their
+    scales.
+    """
+
+    return {
+        name: (
+            replace(tensor, dtype=saved[name].dtype)
+            if tensor.dtype.startswith("F8_") and name in saved
+            else tensor
+        )
+        for name, tensor in source.items()
+        if name.rpartition(".")[2] not in FP8_SCALE_NAMES
+    }
+
+
 def check_tensors(
     source_model: str,
     source_revision: str | None,
@@ -96,19 +132,33 @@ def check_tensors(
     Compares the tensors of a saved or uploaded model with those of the source
     checkpoint, and prints the result. The model is read as described for
     get_tensors, so an uploaded model is read from the Hub if a token is given.
-    Returns the differences (see compare_tensors), or None if the tensors of
-    either model couldn't be read.
+    If the weights of the source checkpoint are stored in FP8 (see
+    get_fp8_quantization_config), they are compared as dequantized (see
+    dequantize_tensors). Returns the differences (see compare_tensors),
+    or None if either model couldn't be read.
     """
 
     try:
         source = get_tensors(source_model, source_revision)
         saved = get_tensors(saved_model, token=token)
+        # Set if the weights were dequantized when loading the model
+        # (see Model._read_fp8_quantization_config, which reads it the same way).
+        fp8_quantization_config = get_fp8_quantization_config(
+            source_model, source_revision
+        )
     except Exception as error:
         print(
             "* [yellow]Could not compare the tensors with those of the source "
             f"checkpoint: {escape(format_exception(error))}[/]"
         )
         return None
+
+    if fp8_quantization_config is not None:
+        source = dequantize_tensors(source, saved)
+        print(
+            "* The FP8 weights of the source checkpoint are compared as dequantized, "
+            "without their scales"
+        )
 
     differences = compare_tensors(source, saved)
 

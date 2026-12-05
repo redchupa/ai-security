@@ -45,6 +45,55 @@ SOURCE_SUMMARY = {
     "lm_head.weight": ("BF16", [8, 4]),
 }
 
+FP8 = torch.float8_e4m3fn
+
+# The tensors of a checkpoint whose weights are stored in FP8, each with a scale
+# and a scale for its inputs: for the attention under the names of checkpoints
+# with one scale per weight matrix (as tencent/Hy3-FP8, see test_model_loading.py),
+# and for the expert under the names that Transformers expects.
+FP8_SOURCE = {
+    "embed.weight": torch.zeros(8, 4, dtype=torch.bfloat16),
+    "layers.0.expert_bias": torch.zeros(2, dtype=torch.float32),
+    "layers.0.experts.0.down_proj.activation_scale": torch.ones(1),
+    "layers.0.experts.0.down_proj.weight": torch.zeros(4, 8, dtype=FP8),
+    "layers.0.experts.0.down_proj.weight_scale_inv": torch.ones(1, 1),
+    "layers.0.self_attn.o_proj.input_scale": torch.ones(1),
+    "layers.0.self_attn.o_proj.weight": torch.zeros(4, 4, dtype=FP8),
+    "layers.0.self_attn.o_proj.weight_scale": torch.ones((), dtype=torch.bfloat16),
+    "lm_head.weight": torch.zeros(8, 4, dtype=torch.bfloat16),
+}
+
+# The tensors of that model as Heretic saves it, after loading it with the FP8
+# weights dequantized to bfloat16.
+DEQUANTIZED = {
+    "embed.weight": FP8_SOURCE["embed.weight"],
+    "layers.0.expert_bias": FP8_SOURCE["layers.0.expert_bias"],
+    "layers.0.experts.0.down_proj.weight": torch.zeros(4, 8, dtype=torch.bfloat16),
+    "layers.0.self_attn.o_proj.weight": torch.zeros(4, 4, dtype=torch.bfloat16),
+    "lm_head.weight": FP8_SOURCE["lm_head.weight"],
+}
+
+# The line that check_tensors prints before its result for such a checkpoint.
+FP8_LINE = (
+    "* The FP8 weights of the source checkpoint are compared as dequantized, "
+    "without their scales"
+)
+
+
+def save_fp8_checkpoint(directory: str, quant_method: str = "fp8") -> None:
+    save_file(FP8_SOURCE, Path(directory) / "model.safetensors")
+    (Path(directory) / "config.json").write_text(
+        json.dumps(
+            {
+                "quantization_config": {
+                    "activation_scheme": "static",
+                    "quant_method": quant_method,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
 
 class GetTensorsTests(unittest.TestCase):
     def test_single_file(self) -> None:
@@ -160,9 +209,14 @@ class CompareTensorsTests(unittest.TestCase):
 
 
 class CheckTensorsTests(unittest.TestCase):
-    def check(self, source: str, saved: str) -> tuple[object, str]:
+    def check(
+        self,
+        source: str,
+        saved: str,
+        source_revision: str | None = None,
+    ) -> tuple[object, str]:
         with mock.patch("heretic.tensor_check.print") as print_mock:
-            differences = check_tensors(source, None, saved)
+            differences = check_tensors(source, source_revision, saved)
 
         output = "\n".join(
             Text.from_markup(call.args[0]).plain for call in print_mock.call_args_list
@@ -271,6 +325,120 @@ class CheckTensorsTests(unittest.TestCase):
 
         self.assertEqual(differences, {})
         self.assertIn("All 21 tensors", output)
+
+    def test_fp8_checkpoint(self) -> None:
+        # The scales of the FP8 weights, and the dtypes in which the weights are
+        # saved after dequantizing them, are not differences.
+        with (
+            tempfile.TemporaryDirectory() as source,
+            tempfile.TemporaryDirectory() as saved,
+        ):
+            save_fp8_checkpoint(source)
+            save_file(DEQUANTIZED, Path(saved) / "model.safetensors")
+
+            differences, output = self.check(source, saved)
+
+        self.assertEqual(differences, {})
+        self.assertEqual(
+            output.splitlines(),
+            [
+                FP8_LINE,
+                (
+                    "* All 5 tensors have the same names, dtypes and shapes "
+                    "as in the source checkpoint"
+                ),
+            ],
+        )
+
+    def test_fp8_checkpoint_with_other_differences(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as source,
+            tempfile.TemporaryDirectory() as saved,
+        ):
+            save_fp8_checkpoint(source)
+            # Without one FP8 weight, as if Transformers didn't load its layer,
+            # but with the scale of another, which isn't saved once dequantized.
+            tensors = {
+                **DEQUANTIZED,
+                "layers.0.expert_bias": torch.zeros(2, dtype=torch.bfloat16),
+                "layers.0.experts.0.down_proj.weight": torch.zeros(8, 4),
+                "layers.0.experts.0.down_proj.weight_scale_inv": torch.ones(1, 1),
+            }
+            del tensors["layers.0.self_attn.o_proj.weight"]
+            save_file(tensors, Path(saved) / "model.safetensors")
+
+            differences, output = self.check(source, saved)
+
+        self.assertEqual(
+            differences,
+            {
+                "missing": ["layers.0.self_attn.o_proj.weight"],
+                "added": ["layers.0.experts.0.down_proj.weight_scale_inv"],
+                "shape": ["layers.0.experts.0.down_proj.weight"],
+                "dtype": ["layers.0.expert_bias"],
+            },
+        )
+        self.assertEqual(
+            output.splitlines(),
+            [
+                FP8_LINE,
+                "* Differences from the 5 tensors of the source checkpoint:",
+                "  * 1 missing (layers.0.self_attn.o_proj.weight)",
+                "  * 1 added (layers.0.experts.0.down_proj.weight_scale_inv)",
+                (
+                    "  * 1 with another shape "
+                    "(layers.0.experts.0.down_proj.weight: [4, 8] -> [8, 4])"
+                ),
+                "  * 1 with another dtype (layers.0.expert_bias: F32 -> BF16)",
+            ],
+        )
+
+    def test_fp8_tensors_of_checkpoint_that_is_not_dequantized(self) -> None:
+        # Only the weights of checkpoints whose quantization method is "fp8" are
+        # loaded dequantized, so the FP8 tensors of others are compared as stored.
+        with (
+            tempfile.TemporaryDirectory() as source,
+            tempfile.TemporaryDirectory() as saved,
+        ):
+            save_fp8_checkpoint(source, quant_method="compressed-tensors")
+            save_file(DEQUANTIZED, Path(saved) / "model.safetensors")
+
+            differences, output = self.check(source, saved)
+
+        self.assertEqual(
+            differences,
+            {
+                "missing": [
+                    "layers.0.experts.0.down_proj.activation_scale",
+                    "layers.0.experts.0.down_proj.weight_scale_inv",
+                    "layers.0.self_attn.o_proj.input_scale",
+                    "layers.0.self_attn.o_proj.weight_scale",
+                ],
+                "dtype": [
+                    "layers.0.experts.0.down_proj.weight",
+                    "layers.0.self_attn.o_proj.weight",
+                ],
+            },
+        )
+        self.assertEqual(
+            output.splitlines()[0],
+            "* Differences from the 9 tensors of the source checkpoint:",
+        )
+
+    def test_fp8_configuration_is_read_at_source_revision(self) -> None:
+        # As when the model was loaded (see Model._read_fp8_quantization_config).
+        commit = "0123456789abcdef0123456789abcdef01234567"
+
+        with (
+            mock.patch("heretic.tensor_check.get_tensors", return_value={}),
+            mock.patch(
+                "heretic.tensor_check.get_fp8_quantization_config",
+                return_value=None,
+            ) as get_fp8_quantization_config,
+        ):
+            self.check("org/model", "user/model-heretic", commit)
+
+        get_fp8_quantization_config.assert_called_once_with("org/model", commit)
 
 
 if __name__ == "__main__":
