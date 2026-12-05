@@ -272,11 +272,15 @@ prints what differs, for example:
 A difference doesn't stop the save, but it means that the saved model is not just
 the source checkpoint with modified values. Common causes are layers that
 Transformers doesn't load, such as the multi-token prediction (MTP) layers of
-Qwen3.5 and Qwen3-Next, tensors that the checkpoint stores in another dtype than the
-rest of the model, and a language model head that is tied to the embeddings and
-therefore saved only once. The source checkpoint is read from its directory or from
-the Hugging Face cache. If it has no safetensors files, Heretic says that it could
-not compare the tensors.
+Qwen3.5, Qwen3-Next and Hy3, tensors that the checkpoint stores in another dtype than
+the rest of the model, and a language model head that is tied to the embeddings and
+therefore saved only once. Weights stored in FP8, as in `tencent/Hy3-FP8`, are
+another cause: Heretic loads and saves them converted to the model's regular dtype,
+without the scales that the FP8 format stores with them. As these differences are
+expected, Heretic leaves them out and says that it compared the FP8 weights as
+dequantized. The source checkpoint is read from its directory or from the Hugging
+Face cache. If it has no safetensors files, Heretic says that it could not compare
+the tensors.
 
 Some models can't be saved at all after loading them, because Transformers fails to
 convert their weights back to the format of the checkpoint. To find out before a
