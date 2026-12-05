@@ -81,11 +81,13 @@
 - [x] NemotronH (#147, #166) — 기본 대상에 `mixer.o_proj`·`mixer.down_proj`·`mixer.shared_experts.down_proj`를
       추가하고, PEFT가 어댑터를 거부하는 Mamba-2 층은 건너뛴다. `nvidia/Nemotron-H-4B-Instruct-128K`로 검증
       (20시행에서 거부 100/100 → 11/100, KLD 1.05)
-- [ ] Hy3 (#436) — 구조는 지원된다(Transformers 5.18에 내장 구현이 있고, `tiny-random/hy3`가 master에서
-      코드 변경 없이 끝까지 동작). 보고된 오류는 Heretic 1.4와 예전 Transformers에서 FP8 체크포인트
-      (`tencent/Hy3-FP8`)로 났는데, FP8 작은 변형이 없고 실물은 16GB로 검증할 수 없어 FP8 경로는 확인하지 못했다.
-      다음 시도: `tiny-random/hy3`를 실물과 같은 FP8 형식으로 양자화한 작은 체크포인트를 직접 만들어 검증한다
-      (RTX 5070 Ti는 FP8을 지원한다). 같은 형식을 만들 수 없으면 다시 보류한다
+- [x] Hy3 (#436) — 구조는 Transformers 5.18의 내장 구현으로 지원되고, 문제는 FP8 체크포인트(`tencent/Hy3-FP8`)였다.
+      Transformers는 가중치 행렬마다 스케일이 하나인 형식(`weight_scale`·`input_scale`)을 몰라 스케일 없이 불러왔다.
+      이제 `quant_method: "fp8"` 체크포인트는 스케일 이름을 바꿔 역양자화해 불러오고, 양자화하지 않은 형식으로
+      내보낸다. 메모리는 BF16 모델만큼 든다(실물 약 600GB, FP8로는 300GB). 4비트 양자화는 Transformers가 지원하지
+      않아 거부하고 비양자화 모델(`tencent/Hy3`)을 쓰라고 안내한다. `tiny-random/hy3`를 실물과 같은 형식으로 양자화한
+      작은 체크포인트로 CPU와 RTX 5070 Ti에서 검증했다(불러온 가중치가 정확한 역양자화와 같고, 내보낸 모델이 CUDA에서
+      생성까지 동작)
 - [ ] Llama-3.3-Nemotron-Super (#529) — 보류: 모델 저장소의 사용자 정의 코드(DeciLM)가 Transformers 5에서
       없어진 API를 써서 불러오지 못한다. 고칠 곳이 Heretic이 아니라 모델 코드이고, 49B라 16GB로 검증할 수 없다
 - [ ] 루프 모델 Dory (#589) — 보류: Transformers에 내장 구현이 없어 모델 저장소의 사용자 정의 코드를
@@ -113,7 +115,11 @@
 버그 수정:
 
 - [ ] 사전 양자화 모델의 LoRA 병합 경로와 evaluator의 0으로 나누기 (PR #151)
-- [ ] FP8 가중치의 LoRA 어댑터와 병합 (PR #182) — 3단계 Hy3 항목의 FP8 체크포인트로 함께 검증할 수 있다
+- [ ] PR #182의 나머지 수정 — FP8 가중치의 LoRA 어댑터와 병합은 3단계 Hy3 항목에서 `quant_method: "fp8"` 체크포인트를
+      역양자화해 불러오게 되면서 필요 없어졌다(LoRA와 병합에 FP8 가중치가 오지 않는다). FP8 가중치를 그대로 둔 채 수정해
+      메모리를 절반으로 쓰려면 Transformers와 PEFT가 FP8 `Linear`와 합쳐진 MoE 전문가에 LoRA를 지원해야 한다. 남은 커밋
+      (기준 거부가 0일 때의 점수, NaN KL 처리, log_softmax의 float32 계산과 clamp, `max_weight` 탐색 범위, 대상 모듈을
+      객체로 찾기)은 FP8과 무관하니 따로 검토한다
 - [ ] 잔차 은닉 상태를 `output_hidden_states` 대신 forward hook으로 수집 (PR #384, Trinity-Nano #109)
 
 기능:
